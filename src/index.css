@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Vazirmatn", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", Georgia, serif;
+}
+
+.lang-fa {
+  --font-sans: "Vazirmatn", sans-serif;
+  font-family: var(--font-sans);
+}
+
+.lang-en {
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  font-family: var(--font-sans);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.npv-dialog :is([class~="bg-slate-950"], [class~="bg-slate-950/80"], [class~="bg-slate-950/60"], [class~="bg-slate-950/40"], [class~="bg-slate-900"], [class~="bg-slate-800"], [class~="bg-white/5"], [class~="bg-white/[0.03]"]) {
+  background-color: #edf2eb;
+}
+
+.npv-dialog :is([class~="border-slate-800"], [class~="border-slate-800/80"], [class~="border-slate-700"], [class~="border-white/5"], [class~="border-white/10"]) {
+  border-color: #dce4db;
+}
+
+.npv-dialog :is([class~="text-slate-100"], [class~="text-slate-200"], [class~="text-slate-300"], [class~="text-slate-400"], [class~="text-slate-500"]) {
+  color: #627569;
+}
+
+.npv-dialog :is(h3, h4, h5, label, p, span, div)[class~="text-white"] {
+  color: #25332d;
+}
+
+.npv-dialog :is(input, textarea, select) {
+  color: #25332d;
+  background-color: #fff;
+  border-color: #dce4db;
+}
+
+.npv-dialog :is(input, textarea)::placeholder {
+  color: #83958a;
+}
+
+.npv-dialog :is([class~="text-amber-200"], [class~="text-amber-300"], [class~="text-amber-400"]) {
+  color: #8c662e;
+}
+
+.npv-dialog [class~="text-rose-200"] {
+  color: #9f1239;
+}

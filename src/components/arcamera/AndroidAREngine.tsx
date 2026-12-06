@@ -1,0 +1,257 @@
+/**
+ * Android AR Engine Component (Android Scene Viewer & WebXR)
+ * Specialized execution engine for Android devices running Google ARCore, 
+ * Scene Viewer Intents, and WebXR AR sessions.
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import { Camera } from 'lucide-react';
+import { showAppToast } from '../common/Toast';
+import { ensureModelViewer } from '../../utils/modelViewerLoader';
+
+export type ProductARCategory = 
+  | 'floor-repeatable' 
+  | 'floor-non-repeatable' 
+  | 'wall-repeatable' 
+  | 'wall-non-repeatable';
+
+export interface AndroidAREngineProps {
+  isLight: boolean;
+  isFa: boolean;
+  category?: ProductARCategory;
+  placementMode?: 'floor' | 'wall';
+  gltfUrl: string | null;
+  usdzUrl?: string | null;
+  modelViewerRef?: React.RefObject<any>;
+  animationName?: string;
+  arExposure?: number;
+  arToneMapping?: string;
+  arShadowIntensity?: number;
+  arEnvironmentImage?: string;
+  disableLighting?: boolean; // Fast unlit mode for 60fps performance without dynamic shadow calculations
+  arScaleMode?: 'fixed' | 'auto';
+  dimensions?: { widthMeters: number; heightMeters: number };
+  title?: string;
+  className?: string;
+  onARLaunch?: () => void;
+}
+
+export const AndroidAREngine: React.FC<AndroidAREngineProps> = ({
+  isLight,
+  isFa,
+  category = 'floor-non-repeatable',
+  placementMode: explicitPlacement,
+  gltfUrl,
+  usdzUrl,
+  modelViewerRef,
+  animationName,
+  arExposure = 1.08,
+  arToneMapping = 'neutral',
+  arShadowIntensity = 1.15,
+  arEnvironmentImage = 'neutral',
+  disableLighting = false,
+  arScaleMode = 'auto',
+  dimensions = { widthMeters: 2.0, heightMeters: 3.0 },
+  title = 'NPV 3D/AR Model',
+  className = '',
+  onARLaunch,
+}) => {
+  const localModelViewerRef = useRef<any>(null);
+  const effectiveModelViewerRef = modelViewerRef || localModelViewerRef;
+  const [isWebXRSupported, setIsWebXRSupported] = useState<boolean | null>(null);
+  const [isUnlitMode, setIsUnlitMode] = useState<boolean>(disableLighting);
+  const [currentScaleMode, setCurrentScaleMode] = useState<'fixed' | 'auto'>(arScaleMode);
+
+  // Derive target surface placement from category or explicit prop
+  const placementMode = explicitPlacement || (category.startsWith('wall') ? 'wall' : 'floor');
+  const isRepeatable = category === 'floor-repeatable' || category === 'wall-repeatable';
+
+  const [modelViewerReady, setModelViewerReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    ensureModelViewer()
+      .then(() => {
+        if (active) setModelViewerReady(true);
+      })
+      .catch(() => {
+        if (active) setModelViewerReady(true);
+      });
+    if (navigator.xr && typeof navigator.xr.isSessionSupported === 'function') {
+      navigator.xr
+        .isSessionSupported('immersive-ar')
+        .then((supported) => setIsWebXRSupported(supported))
+        .catch(() => setIsWebXRSupported(false));
+    } else {
+      setIsWebXRSupported(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Build Android Scene Viewer Intent Link for ARCore Native App
+  const buildAndroidSceneViewerIntent = (fileUrl: string) => {
+    if (!fileUrl || fileUrl.startsWith('blob:')) return '#';
+    const absoluteUrl = fileUrl.startsWith('http') ? fileUrl : `${window.location.origin}${fileUrl}`;
+    const titleEncoded = encodeURIComponent(`${title} (${dimensions.widthMeters}×${dimensions.heightMeters}m)`);
+    const mode = placementMode === 'wall' ? 'vertical' : 'ar_only';
+
+    return `intent://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(
+      absoluteUrl
+    )}&title=${titleEncoded}&mode=${mode}&resizable=true#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(
+      absoluteUrl
+    )};end;`;
+  };
+
+  const handleLaunchSceneViewer = () => {
+    if (!gltfUrl) return;
+    if (onARLaunch) onARLaunch();
+
+    if (effectiveModelViewerRef?.current && typeof effectiveModelViewerRef.current.activateAR === 'function') {
+      try {
+        effectiveModelViewerRef.current.activateAR();
+        return;
+      } catch (err) {
+        console.warn('Direct activateAR failed', err);
+      }
+    }
+
+    if (!gltfUrl.startsWith('blob:')) {
+      const intent = buildAndroidSceneViewerIntent(gltfUrl);
+      if (intent !== '#') {
+        window.location.href = intent;
+        return;
+      }
+    }
+
+    showAppToast({
+      type: 'warning',
+      title: isFa ? 'عدم پشتیبانی واقعیت افزوده' : 'AR not supported',
+      message: isFa
+        ? 'دستگاه شما از واقعیت افزوده پشتیبانی نمی‌کند یا دسترسی به دوربین مسدود شده است.'
+        : 'Your device does not support AR or camera access was blocked.',
+    });
+  };
+
+  // Category Translation Helper
+  const getCategoryLabel = (cat: ProductARCategory | string) => {
+    switch (cat) {
+      case 'floor-repeatable':
+        return isFa ? 'کف‌پوش تکرارپذیر (کاشی/پارکت/سنگ)' : 'Repeatable Flooring (Tile/Parquet)';
+      case 'floor-non-repeatable':
+        return isFa ? 'کف‌پوش تک‌قالی (فرش/تابلوفرش)' : 'Single Floor Covering (Rug/Carpet)';
+      case 'wall-repeatable':
+        return isFa ? 'دیوارپوش تکرارپذیر (کاغذ دیواری/تایل)' : 'Repeatable Wallcovering (Wallpaper)';
+      case 'wall-non-repeatable':
+        return isFa ? 'دیوارپوش تک‌طرح (پوستر/تابلو)' : 'Single Wall Item (Poster/Art)';
+      default:
+        return isFa ? 'کف‌پوش تک‌قالی (فرش/تابلوفرش)' : 'Single Floor Covering (Rug/Carpet)';
+    }
+  };
+
+  return (
+    <div className={`android-ar-engine relative w-full h-full min-h-0 flex flex-col overflow-hidden border ${
+      isLight ? 'bg-[#e9eee7] border-[#dce4db] text-[#304b3d]' : 'bg-[#101813] border-white/10 text-white'
+    } ${className}`}>
+      
+      {/* TOP CONFIG BAR FOR 4 CATEGORIES & ENGINE CONTROL */}
+      <div className={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 z-20 ${isLight ? 'bg-[#f7f6f2] border-[#dce4db]' : 'bg-[#17231b] border-white/10'}`}>
+        <div className="flex items-center gap-2">
+          <span className={`text-xs font-bold ${isLight ? 'text-[#40574b]' : 'text-[#b6cbbd]'}`}>
+            {getCategoryLabel(category)}
+          </span>
+          <span className={`text-[10px] px-2 py-1 rounded-full border ${isLight ? 'bg-white border-[#dce4db] text-[#627569]' : 'bg-white/5 border-white/10 text-[#c2d0c5]'}`}>
+            {placementMode === 'wall' ? (isFa ? 'سطح عمودی (دیوار)' : 'Vertical Wall') : (isFa ? 'سطح افقی (کف)' : 'Horizontal Floor')}
+          </span>
+        </div>
+
+        {/* PERFORMANCE & LIGHTING TOGGLES */}
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setIsUnlitMode(!isUnlitMode)}
+            title={isFa ? 'غیرفعال کردن محاسبه نورهای سه بعدی برای حداکثر سرعت 60fps' : 'Disable 3D dynamic lights for 60fps performance boost'}
+            className={`min-h-9 px-2.5 py-1 rounded-full border font-medium transition-all cursor-pointer ${
+              isUnlitMode 
+                ? 'bg-[#dceade] text-[#304b3d] border-[#a9c1af]' 
+                : isLight ? 'bg-white text-[#627569] border-[#dce4db]' : 'bg-white/5 text-[#c2d0c5] border-white/10'
+            }`}
+          >
+            {isUnlitMode ? (isFa ? 'نور ثابت' : 'Baked Light') : (isFa ? 'نور طبیعی' : 'Dynamic Lights')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCurrentScaleMode(currentScaleMode === 'fixed' ? 'auto' : 'fixed')}
+            className={`min-h-9 px-2.5 py-1 rounded-full border font-medium transition-all cursor-pointer ${
+              currentScaleMode === 'fixed'
+                ? 'bg-[#dceade] text-[#304b3d] border-[#a9c1af]'
+                : isLight ? 'bg-white text-[#627569] border-[#dce4db]' : 'bg-white/5 text-[#c2d0c5] border-white/10'
+            }`}
+          >
+            {currentScaleMode === 'fixed' ? (isFa ? 'مقیاس واقعی ۱:۱' : 'Real 1:1') : (isFa ? 'قابل مقیاس' : 'Resizable')}
+          </button>
+
+          {gltfUrl && (
+            <button
+              type="button"
+              onClick={handleLaunchSceneViewer}
+              className="min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-[#243b2f] via-[#304b3d] to-[#8a6f42] text-white font-black shadow-sm hover:brightness-110 transition cursor-pointer"
+            >
+              <Camera size={14} className="text-amber-200 shrink-0" />
+              <span>{isFa ? 'باز کردن دوربین AR' : 'Open AR Camera'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* MODEL-VIEWER CANVAS RENDERING WITH ANDROID AR CORE COMPATIBILITY */}
+      <div className={`relative flex-1 w-full min-h-0 ${isLight ? 'bg-[#e9eee7]' : 'bg-[#101813]'}`}>
+        {gltfUrl && modelViewerReady ? (
+          React.createElement('model-viewer', {
+            ref: effectiveModelViewerRef,
+            src: gltfUrl,
+            'ios-src': usdzUrl || undefined,
+            ar: true,
+            autoplay: Boolean(animationName),
+            ...(animationName ? { 'animation-name': animationName } : {}),
+            'ar-modes': gltfUrl.startsWith('blob:') ? 'webxr quicklook' : 'webxr scene-viewer quicklook',
+            'ar-scale': currentScaleMode,
+            'ar-placement': placementMode,
+            'camera-controls': true,
+            'touch-action': 'pan-y pan-x',
+            'auto-rotate': false,
+            'shadow-softness': isUnlitMode ? '0' : '0.85',
+            loading: 'eager',
+            exposure: isUnlitMode ? '1.05' : arExposure.toString(),
+            'tone-mapping': isUnlitMode ? 'commerce' : arToneMapping,
+            'shadow-intensity': isUnlitMode ? '0' : arShadowIntensity.toString(),
+            'environment-image': arEnvironmentImage,
+            style: { width: '100%', height: '100%', outline: 'none' }
+          })
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <div className="w-10 h-10 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+            <span className="text-xs font-bold text-[#73877a]" role="status">
+              {isFa ? 'در حال آماده‌سازی پیش‌نمایش...' : 'Preparing preview...'}
+            </span>
+          </div>
+        )}
+
+        {/* DIMENSION & ACCURACY BADGE */}
+        <div className={`absolute top-4 left-4 z-20 backdrop-blur-md px-3 py-1.5 rounded-xl border text-[11px] font-mono tabular-nums pointer-events-none ${isLight ? 'bg-white/90 border-[#dce4db] text-[#40574b]' : 'bg-[#17231b]/90 border-white/10 text-white'}`}>
+          {dimensions.widthMeters}m × {dimensions.heightMeters}m {isRepeatable ? (isFa ? '(تکرارپذیر)' : '(Seamless)') : ''}
+        </div>
+      </div>
+
+      {/* DEVICE CAPABILITY STATUS BAR */}
+      <div className={`px-4 py-2 text-[11px] border-t flex items-center justify-between gap-2 z-20 ${isLight ? 'bg-[#f7f6f2] border-[#dce4db] text-[#73877a]' : 'bg-[#17231b] border-white/10 text-[#a9b9ae]'}`}>
+        <span>{isFa ? 'برای چرخاندن و بررسی جزئیات محصول، روی تصویر بکشید.' : 'Drag to rotate and inspect texture detail.'}</span>
+        {isWebXRSupported === true && <span className="shrink-0 font-mono">WebXR</span>}
+      </div>
+    </div>
+  );
+};
+
+export default AndroidAREngine;

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script data-dev-ws-guard="true">
+      (function() {
+        var isWsError = function(err) {
+          if (!err) return false;
+          var msg = (err.message || err.reason || err || '').toString();
+          return msg.indexOf('WebSocket') !== -1 || msg.indexOf('vite:ws') !== -1 || msg.indexOf('ws://') !== -1 || msg.indexOf('wss://') !== -1;
+        };
+        window.addEventListener('unhandledrejection', function(event) {
+          if (isWsError(event.reason)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+        window.addEventListener('error', function(event) {
+          if (isWsError(event.error) || isWsError(event.message) || (event.filename && event.filename.indexOf('@vite/client') !== -1)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+      })();
+    </script>
+    <title>dotVisionX | شبیه‌ساز سه‌بعدی و واقعیت افزوده دکوراسیون</title>
+    <meta name="description" content="مشاهده سه‌بعدی و واقعیت افزوده (AR) انواع فرش، تابلوفرش، کف‌پوش و دیوارپوش پیش از خرید در dotVisionX." />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="author" content="dotVisionX" />
+
+    <!-- Open Graph / Social Media -->
+    <meta property="og:site_name" content="dotVisionX" />
+    <meta property="og:title" content="dotVisionX | شبیه‌ساز سه‌بعدی و واقعیت افزوده دکوراسیون" />
+    <meta property="og:description" content="مشاهده سه‌بعدی و واقعیت افزوده (AR) انواع فرش، تابلوفرش، کف‌پوش و دیوارپوش پیش از خرید در dotVisionX." />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="fa_IR" />
+    <meta property="og:image" content="/og-default.jpg" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="dotVisionX | شبیه‌ساز سه‌بعدی و واقعیت افزوده دکوراسیون" />
+    <meta name="twitter:description" content="مشاهده سه‌بعدی و واقعیت افزوده (AR) انواع فرش، تابلوفرش، کف‌پوش و دیوارپوش پیش از خرید در dotVisionX." />
+    <meta name="twitter:image" content="/og-default.jpg" />
+
+    <!-- Favicon & Icons -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Fonts (Non-blocking preconnect + stylesheet) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anta&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" />
+
+    <!-- Schema.org Initial Fallback Structured Data -->
+    <script id="seo-jsonld" type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "dotVisionX",
+      "alternateName": "dotVisionX 3D & AR Visualizer",
+      "description": "مشاهده سه‌بعدی و واقعیت افزوده (AR) انواع فرش، تابلوفرش، کف‌پوش و دیوارپوش پیش از خرید در dotVisionX."
+    }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

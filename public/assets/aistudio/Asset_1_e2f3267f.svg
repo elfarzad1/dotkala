@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 868.64 138.84">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: #1f66ff;
+      }
+
+      .cls-1, .cls-2 {
+        font-family: Anta-Regular, Anta;
+        font-size: 125.32px;
+      }
+    </style>
+  </defs>
+  <g id="Layer_1-2" data-name="Layer 1">
+    <text class="cls-1" transform="translate(0 106.17)"><tspan x="0" y="0">DOT</tspan></text>
+    <text class="cls-2" transform="translate(301.98 106.17)"><tspan x="0" y="0">VISION</tspan></text>
+    <text class="cls-2" transform="translate(784.69 106.17)"><tspan x="0" y="0">X</tspan></text>
+  </g>
+</svg>

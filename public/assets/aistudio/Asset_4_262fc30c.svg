@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1048.89 138.84">
+  <defs>
+    <style>
+      .cls-1 {
+        stroke-width: 9.08px;
+      }
+
+      .cls-1, .cls-2, .cls-3 {
+        stroke: #000;
+      }
+
+      .cls-1, .cls-2, .cls-3, .cls-4 {
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .cls-2 {
+        stroke-width: 8.8px;
+      }
+
+      .cls-5 {
+        fill: #1f66ff;
+      }
+
+      .cls-5, .cls-6 {
+        font-family: Anta-Regular, Anta;
+        font-size: 125.32px;
+      }
+
+      .cls-3 {
+        stroke-width: 11px;
+      }
+
+      .cls-4 {
+        stroke: #2d55c4;
+        stroke-width: 9.35px;
+      }
+    </style>
+  </defs>
+  <g id="Layer_1-2" data-name="Layer 1">
+    <text class="cls-5" transform="translate(180.24 106.17)"><tspan x="0" y="0">DOT</tspan></text>
+    <text class="cls-6" transform="translate(482.22 106.17)"><tspan x="0" y="0">VISION</tspan></text>
+    <text class="cls-6" transform="translate(964.93 106.17)"><tspan x="0" y="0">X</tspan></text>
+    <circle class="cls-4" cx="58.31" cy="65.55" r="22.07"/>
+    <polyline class="cls-3" points="71.4 119.39 112.08 95.9 112.08 34.76 76.63 14.63"/>
+    <polyline class="cls-1" points="54.13 5.12 4.54 33.75 4.54 77.55"/>
+    <line class="cls-2" x1="9.99" y1="99.71" x2="49.66" y2="122.38"/>
+    <polyline class="cls-3" points="71.4 119.39 112.08 95.9 112.08 34.76 76.63 14.63"/>
+    <polyline class="cls-1" points="54.13 5.12 4.54 33.75 4.54 77.55"/>
+    <line class="cls-2" x1="9.99" y1="99.71" x2="49.66" y2="122.38"/>
+  </g>
+</svg>

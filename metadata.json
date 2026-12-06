@@ -1,0 +1,6 @@
+{
+  "name": "دیوار پوش و کف پوش NPV",
+  "description": "An interactive 3D and AR-simulated floor & wall tile/wallpaper visualizer that lets users customize patterns, grout spacing, glossiness and reflection on real-world surfaces.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
