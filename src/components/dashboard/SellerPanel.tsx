@@ -109,6 +109,7 @@ export function SellerPanel({
     deleteStoreCollection,
     updateSellerProfile,
     updateProduct,
+    resubmitProduct,
     deleteProduct,
   } = useAuth();
   const {
@@ -197,6 +198,8 @@ export function SellerPanel({
   const [uploadMode, setUploadMode] = useState<'single' | 'bulk'>('single');
   const [singleUploadProgress, setSingleUploadProgress] = useState<number | null>(null);
   const [sellerSearch, setSellerSearch] = useState('');
+  const [sellerStatusFilter, setSellerStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
+  const [resubmittingId, setResubmittingId] = useState<string | null>(null);
   const [sellerPage, setSellerPage] = useState(1);
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -577,8 +580,6 @@ export function SellerPanel({
         if (img.naturalWidth && img.naturalHeight) {
           const aspect = img.naturalWidth / img.naturalHeight;
           setSingleImageAspect(aspect);
-          const wNum = parseFloat(width) || 150;
-          setHeight(Math.round(wNum / aspect).toString());
         }
       };
       img.src = activeSrc;
@@ -589,18 +590,10 @@ export function SellerPanel({
 
   const handleSingleWidthChange = (val: string) => {
     setWidth(val);
-    const wNum = parseFloat(val);
-    if (wNum && singleImageAspect && wNum > 0) {
-      setHeight(Math.round(wNum / singleImageAspect).toString());
-    }
   };
 
   const handleSingleHeightChange = (val: string) => {
     setHeight(val);
-    const hNum = parseFloat(val);
-    if (hNum && singleImageAspect && hNum > 0) {
-      setWidth(Math.round(hNum * singleImageAspect).toString());
-    }
   };
 
   const resolveHashtagLabel = (tag: { en: string; fa: string }) =>
@@ -821,21 +814,11 @@ export function SellerPanel({
   };
 
   const handleBulkRowWidthChange = (row: BulkRowItem, nextW: string) => {
-    const wNum = parseFloat(nextW);
-    if (wNum && row.aspect && wNum > 0) {
-      updateBulkRow(row.id, { width: nextW, height: Math.round(wNum / row.aspect).toString() });
-    } else {
-      updateBulkRow(row.id, { width: nextW });
-    }
+    updateBulkRow(row.id, { width: nextW });
   };
 
   const handleBulkRowHeightChange = (row: BulkRowItem, nextH: string) => {
-    const hNum = parseFloat(nextH);
-    if (hNum && row.aspect && hNum > 0) {
-      updateBulkRow(row.id, { height: nextH, width: Math.round(hNum * row.aspect).toString() });
-    } else {
-      updateBulkRow(row.id, { height: nextH });
-    }
+    updateBulkRow(row.id, { height: nextH });
   };
 
   const removeBulkRow = (id: string) => {
@@ -876,13 +859,33 @@ export function SellerPanel({
   };
 
   const sellerProducts = products.filter((p) => p.sellerId === user?.uid);
+  const sellerRejectedProducts = sellerProducts.filter((p) => p.moderationStatus === 'rejected');
+  const sellerPendingProducts = sellerProducts.filter(
+    (p) => p.approved === false && p.moderationStatus !== 'rejected'
+  );
+  const sellerApprovedProducts = sellerProducts.filter(
+    (p) => p.approved !== false && p.moderationStatus !== 'rejected'
+  );
   const remainingSlots = Math.max(0, uploadLimit - sellerProducts.length);
   const maxBulkAllowed = Math.min(10, remainingSlots);
-  const filteredSellerProducts = sellerProducts.filter((product) =>
-    [product.titleFa, product.titleEn, product.category, product.material, ...(product.tags || [])].some((value) =>
-      value?.toLowerCase().includes(sellerSearch.trim().toLowerCase())
-    )
-  );
+  const filteredSellerProducts = sellerProducts.filter((product) => {
+    if (sellerStatusFilter === 'rejected' && product.moderationStatus !== 'rejected') return false;
+    if (
+      sellerStatusFilter === 'pending' &&
+      !(product.approved === false && product.moderationStatus !== 'rejected')
+    ) {
+      return false;
+    }
+    if (
+      sellerStatusFilter === 'approved' &&
+      !(product.approved !== false && product.moderationStatus !== 'rejected')
+    ) {
+      return false;
+    }
+    return [product.titleFa, product.titleEn, product.category, product.material, ...(product.tags || [])].some(
+      (value) => value?.toLowerCase().includes(sellerSearch.trim().toLowerCase())
+    );
+  });
   const sellerPageCount = Math.max(1, Math.ceil(filteredSellerProducts.length / 20));
   const currentSellerPage = Math.min(sellerPage, sellerPageCount);
   const visibleSellerProducts = filteredSellerProducts.slice(
@@ -1124,16 +1127,18 @@ export function SellerPanel({
         ? 100
         : 60;
 
+    const defaultH =
+      defaultBase === 'rug' || defaultBase === 'table-rug'
+        ? 220
+        : defaultBase === 'wall-covering'
+        ? 100
+        : 60;
+
     const preparedDims = await Promise.all(
       files.map(async (file) => {
         const previewUrl = URL.createObjectURL(file);
         let aspect: number | undefined;
-        let calculatedH =
-          defaultBase === 'rug' || defaultBase === 'table-rug'
-            ? 220
-            : defaultBase === 'wall-covering'
-            ? 100
-            : 60;
+        const calculatedH = defaultH;
 
         try {
           await new Promise<void>((resolve) => {
@@ -1141,7 +1146,6 @@ export function SellerPanel({
             img.onload = () => {
               if (img.naturalWidth && img.naturalHeight) {
                 aspect = img.naturalWidth / img.naturalHeight;
-                calculatedH = Math.max(1, Math.round(defaultW / aspect));
               }
               resolve();
             };
@@ -1348,6 +1352,7 @@ export function SellerPanel({
         approved: false,
         width: parseFloat(width) || 100,
         height: parseFloat(height) || 100,
+        arAspectRatio: singleImageAspect ?? null,
       };
 
       await onAdd(productPayload);
@@ -1666,6 +1671,7 @@ export function SellerPanel({
             approved: false,
             width: parseFloat(row.width) || 100,
             height: parseFloat(row.height) || 100,
+            arAspectRatio: row.aspect ?? null,
           });
 
           savedCount++;
@@ -1790,6 +1796,11 @@ export function SellerPanel({
               >
                 <Grid className="w-4 h-4" />
                 <span>{isFa ? 'محصولات غرفه من' : 'My Products'}</span>
+                {sellerRejectedProducts.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums">
+                    {sellerRejectedProducts.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1922,6 +1933,42 @@ export function SellerPanel({
                     className="min-h-10 w-full sm:w-72 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3.5 text-xs text-[#25332d] placeholder:text-[#84958c] focus:outline-none focus:border-[#304b3d]"
                   />
                 </div>
+
+                {/* Moderation Status Tabs */}
+                {sellerProducts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-b border-[#eceee9] pb-3">
+                    {([
+                      { id: 'all', labelFa: `همه (${sellerProducts.length})`, labelEn: `All (${sellerProducts.length})` },
+                      { id: 'approved', labelFa: `منتشرشده (${sellerApprovedProducts.length})`, labelEn: `Published (${sellerApprovedProducts.length})` },
+                      { id: 'pending', labelFa: `در انتظار تایید (${sellerPendingProducts.length})`, labelEn: `Pending (${sellerPendingProducts.length})` },
+                      { id: 'rejected', labelFa: `رد شده (${sellerRejectedProducts.length})`, labelEn: `Rejected (${sellerRejectedProducts.length})` },
+                    ] as const).map((tab) => {
+                      const active = sellerStatusFilter === tab.id;
+                      const isRejectedTab = tab.id === 'rejected' && sellerRejectedProducts.length > 0;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setSellerStatusFilter(tab.id);
+                            setSellerPage(1);
+                          }}
+                          className={`min-h-8 px-3 py-1 rounded-xl text-[11px] font-bold transition-colors cursor-pointer tabular-nums ${
+                            active
+                              ? isRejectedTab
+                                ? 'bg-rose-700 text-white'
+                                : 'bg-[#304b3d] text-white'
+                              : isRejectedTab
+                              ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100'
+                              : 'bg-[#f7f6f2] border border-[#dce4db] text-[#4c5e56] hover:border-[#304b3d]'
+                          }`}
+                        >
+                          {isFa ? tab.labelFa : tab.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Post-Upload Multi-Select Bulk Hashtagging Bar */}
                 {(showPostBulkTagPanel || selectedSellerProductObjects.length > 0) && sellerProducts.length > 0 && (
@@ -2157,11 +2204,19 @@ export function SellerPanel({
                                 </span>
                                 <span
                                   className={`text-[11px] font-bold ${
-                                    prod.approved === false ? 'text-amber-700' : 'text-[#285e3c]'
+                                    prod.moderationStatus === 'rejected'
+                                      ? 'text-rose-700'
+                                      : prod.approved === false
+                                      ? 'text-amber-700'
+                                      : 'text-[#285e3c]'
                                   }`}
                                 >
                                   ·{' '}
-                                  {prod.approved === false
+                                  {prod.moderationStatus === 'rejected'
+                                    ? isFa
+                                      ? 'رد شده (نیاز به اصلاح)'
+                                      : 'Rejected (Needs Fix)'
+                                    : prod.approved === false
                                     ? isFa
                                       ? 'در انتظار تایید'
                                       : 'Pending Approval'
@@ -2200,6 +2255,56 @@ export function SellerPanel({
                                   </span>
                                 )}
                               </div>
+                              {prod.moderationStatus === 'rejected' && (
+                                <div className="mt-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800 space-y-1.5">
+                                  <div className="font-bold flex items-start gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                    <span>
+                                      {isFa ? 'دلیل رد توسط مدیریت:' : 'Admin Rejection Reason:'}{' '}
+                                      <span className="font-normal text-rose-900">
+                                        {prod.rejectionReason || (isFa ? 'مشخصات محصول نیازمند اصلاح است.' : 'Needs revision.')}
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingProduct(prod)}
+                                      className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      {isFa ? 'اصلاح و ارسال مجدد' : 'Edit & Resubmit'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={resubmittingId === prod.id}
+                                      onClick={async () => {
+                                        setResubmittingId(prod.id);
+                                        try {
+                                          await resubmitProduct(prod.id);
+                                          notifyFeedback(
+                                            isFa
+                                              ? `محصول «${prod.titleFa}» مجدداً برای بررسی مدیریت ارسال شد.`
+                                              : `"${prod.titleEn}" re-submitted for review.`
+                                          );
+                                        } catch (err: any) {
+                                          notifyFeedback(err?.message || 'Error resubmitting', true);
+                                        } finally {
+                                          setResubmittingId(null);
+                                        }
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg border border-rose-300 bg-white text-rose-700 hover:bg-rose-100 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {resubmittingId === prod.id
+                                        ? isFa
+                                          ? 'در حال ارسال...'
+                                          : 'Submitting...'
+                                        : isFa
+                                        ? 'ارسال مجدد برای بررسی'
+                                        : 'Resubmit for Review'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                               <div className="text-[11px] text-[#64756d] tabular-nums">
                                 {(() => {
                                   const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(prod, categories), categories);

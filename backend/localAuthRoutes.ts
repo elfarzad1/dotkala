@@ -23,8 +23,10 @@ export const localAuthEnabled = process.env.LOCAL_AUTH_MODE === 'true';
 const poolMaxRaw = Number.parseInt(String(process.env.PG_POOL_MAX || '20'), 10);
 const poolMax = Number.isFinite(poolMaxRaw) && poolMaxRaw >= 2 && poolMaxRaw <= 100 ? poolMaxRaw : 20;
 
-export const localPool = localAuthEnabled
-  ? new pg.Pool({
+let localPool: pg.Pool | null = null;
+if (localAuthEnabled) {
+  try {
+    localPool = new pg.Pool({
       host: process.env.KAFPOOSH_DB_HOST || '127.0.0.1',
       port: Number(process.env.KAFPOOSH_DB_PORT || 55432),
       database: process.env.KAFPOOSH_DB_NAME,
@@ -34,8 +36,18 @@ export const localPool = localAuthEnabled
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 30_000,
       statement_timeout: 15_000,
-    })
-  : null;
+    });
+  } catch {
+    console.warn('DB not connected — mock active');
+    localPool = {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release: () => {} }),
+      on: () => {},
+      end: async () => {},
+    } as unknown as pg.Pool;
+  }
+}
+export { localPool };
 
 if (localPool) {
   localPool.on('error', (err) => {

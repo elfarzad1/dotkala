@@ -9,10 +9,25 @@ export interface MobileDockAction {
   onClick: () => void;
 }
 
+export interface StickyCartDockAction {
+  id: string;
+  label: string;
+  active: boolean;
+  inCart?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  variant?: 'cart' | 'inquiry';
+  onClick: () => void;
+}
+
 type DockListener = (action: MobileDockAction | null) => void;
+type StickyCartListener = (action: StickyCartDockAction | null) => void;
 
 let currentDockAction: MobileDockAction | null = null;
 const dockListeners = new Set<DockListener>();
+
+let currentStickyCartAction: StickyCartDockAction | null = null;
+const stickyCartListeners = new Set<StickyCartListener>();
 
 export function setMobileDockAction(action: MobileDockAction | null) {
   currentDockAction = action;
@@ -28,5 +43,18 @@ export function subscribeMobileDockAction(listener: DockListener): () => void {
   listener(currentDockAction);
   return () => {
     dockListeners.delete(listener);
+  };
+}
+
+export function setStickyCartDockAction(action: StickyCartDockAction | null) {
+  currentStickyCartAction = action;
+  stickyCartListeners.forEach((listener) => listener(currentStickyCartAction));
+}
+
+export function subscribeStickyCartDockAction(listener: StickyCartListener): () => void {
+  stickyCartListeners.add(listener);
+  listener(currentStickyCartAction);
+  return () => {
+    stickyCartListeners.delete(listener);
   };
 }

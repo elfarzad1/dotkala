@@ -135,6 +135,8 @@ export function localOrdersRouter(pool: Pool) {
       const actor = await resolveLocalSession(pool, localSessionToken(req));
       if (!actor) return res.sendStatus(401);
       if (!['admin', 'seller'].includes(actor.role)) return res.sendStatus(403);
+      const reqLimit = Math.min(500, Math.max(1, Number.parseInt(String(req.query.limit || '250'), 10) || 250));
+      const reqOffset = Math.max(0, Number.parseInt(String(req.query.offset || '0'), 10) || 0);
       const result = await pool.query(
         `SELECT o.id, o.invoice_number, o.user_id, o.customer_name, o.customer_phone,
                 o.shipping_address, o.address_id, o.shipping_latitude, o.shipping_longitude, o.shipping_postal_code,
@@ -168,8 +170,8 @@ export function localOrdersRouter(pool: Pool) {
          WHERE ($1 = 'admin' OR i.seller_id = $2)
          GROUP BY o.id
          ORDER BY o.created_at DESC
-         LIMIT 500`,
-        [actor.role, actor.uid]
+         LIMIT $3 OFFSET $4`,
+        [actor.role, actor.uid, reqLimit, reqOffset]
       );
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ orders: result.rows });
@@ -686,7 +688,7 @@ export function localOrdersRouter(pool: Pool) {
 
       const identifiers = Array.from(new Set(items.map((item) => item.product_id))).sort();
       const products = await client.query(
-        `SELECT p.id, p.seller_id, p.title_fa, p.title_en, p.price, p.approved, p.stock_status, p.collection_id,
+        `SELECT p.id, p.seller_id, p.title_fa, p.title_en, p.price, p.approved, p.moderation_status, p.stock_status, p.collection_id,
                 p.category, p.category_slug, p.tags, p.material, p.description_fa, p.description_en,
                 p.unit_label_fa, p.unit_label_en, p.max_order_qty, p.size_variants,
                 p.discount_percent, p.discount_starts_at, p.discount_ends_at, p.discount_updated_at,
@@ -784,7 +786,7 @@ export function localOrdersRouter(pool: Pool) {
           return res.status(400).json({ error: `انتخاب اندازه محصول برای «${product.title_fa}» الزامی است.` });
         }
         const rawPrice = matchedVariant ? Number(matchedVariant.price) : Number(product.price);
-        if (!product.approved || product.stock_status !== 'in_stock' || (!matchedVariant && product.price === null) || !Number.isSafeInteger(rawPrice) || rawPrice < 0) {
+        if (!product.approved || product.moderation_status === 'rejected' || product.stock_status !== 'in_stock' || (!matchedVariant && product.price === null) || !Number.isSafeInteger(rawPrice) || rawPrice < 0) {
           await client.query('ROLLBACK');
           return res.status(409).json({
             code: 'ORDER_PRICE_CHANGED',

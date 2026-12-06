@@ -10,6 +10,7 @@ export interface SingleProductAROptions {
   category?: string;
   width?: number; // cm
   height?: number; // cm
+  arAspectRatio?: number | null; // Internal image aspect ratio (width/height) for unstretched AR mesh
   placementMode?: 'floor' | 'wall';
   repeat?: {
     surfaceSize: number;
@@ -192,14 +193,24 @@ export async function generateSingleProductAR(
   let texture: THREE.CanvasTexture = loaded.texture;
   const imgAspect =
     loaded.naturalHeight > 0 ? loaded.naturalWidth / loaded.naturalHeight : 4 / 3;
+  const effectiveAspect =
+    product.arAspectRatio != null && Number.isFinite(Number(product.arAspectRatio)) && Number(product.arAspectRatio) > 0
+      ? Number(product.arAspectRatio)
+      : imgAspect;
 
-  if (!product.width || !product.height) {
-    if (imgAspect >= 1) {
+  if (!product.repeat) {
+    if (product.width && product.width > 20) {
+      widthM = product.width / 100;
+      heightM = Number((widthM / effectiveAspect).toFixed(2));
+    } else if (product.height && product.height > 20) {
+      heightM = product.height / 100;
+      widthM = Number((heightM * effectiveAspect).toFixed(2));
+    } else if (effectiveAspect >= 1) {
       widthM = 2.0;
-      heightM = Number((2.0 / imgAspect).toFixed(2));
+      heightM = Number((2.0 / effectiveAspect).toFixed(2));
     } else {
       heightM = 2.0;
-      widthM = Number((2.0 * imgAspect).toFixed(2));
+      widthM = Number((2.0 * effectiveAspect).toFixed(2));
     }
   }
 

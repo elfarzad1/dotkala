@@ -156,6 +156,9 @@ export interface ProductItem {
   material: string; // e.g., 'silk', 'wool', 'stone', 'wood'
   createdAt: number;
   approved?: boolean; // Moderation approval status (default is true unless flagged/pending)
+  moderationStatus?: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string | null;
+  arAspectRatio?: number | null; // Internal image aspect ratio (width/height) used exclusively for 3D/AR mesh proportions
   hasNudity?: boolean; // Detected nudity or sexual content status
   width?: number; // Physical default width in cm
   height?: number; // Physical default height in cm

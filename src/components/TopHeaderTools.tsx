@@ -137,20 +137,6 @@ export default function TopHeaderTools({
 
   const handleCartClick = () => {
     if (!user) {
-      showAppToast({
-        type: 'warning',
-        title: isFa ? 'نیاز به ورود به حساب کاربری' : 'Sign in required',
-        message: isFa
-          ? 'برای دسترسی به سبد خرید، ابتدا وارد حساب کاربری خود شوید.'
-          : 'Please sign in first to access your shopping cart.',
-        actionLabel: isFa ? 'ورود / ثبت‌نام' : 'Sign in',
-        onAction: () =>
-          openAuthModal(
-            isFa
-              ? 'لطفاً برای استفاده از سبد خرید وارد حساب کاربری خود شوید.'
-              : 'Please sign in to access your cart.'
-          ),
-      });
       openAuthModal(
         isFa
           ? 'لطفاً برای استفاده از سبد خرید وارد حساب کاربری خود شوید.'
@@ -346,9 +332,19 @@ export default function TopHeaderTools({
         </div>
 
         {isSearchPopoverOpen && (
-          <div className="fixed inset-x-3 top-16 z-[75] md:inset-x-auto md:absolute md:end-0 md:top-full md:mt-2 md:w-80 overflow-hidden rounded-2xl border border-[#dce4db] bg-white shadow-2xl">
-            {renderResultsList()}
-          </div>
+          <>
+            <div
+              onClick={() => {
+                setDesktopFocused(false);
+                setMobileSearchOpen(false);
+              }}
+              className="fixed inset-0 z-[70] bg-black/25 backdrop-blur-[1px] md:hidden"
+              aria-hidden="true"
+            />
+            <div className="fixed inset-x-3 top-16 z-[75] md:inset-x-auto md:absolute md:end-0 md:top-full md:mt-2 md:w-80 overflow-hidden rounded-2xl border border-[#dce4db] bg-white shadow-2xl">
+              {renderResultsList()}
+            </div>
+          </>
         )}
       </div>
 

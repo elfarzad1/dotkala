@@ -1384,7 +1384,7 @@ export default function MarketplaceCatalog({
 
       {/* Floating Bottom Selection Bar (For 5-rug fitting / comparison) */}
       {selection && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#dce4db] bg-white p-4 shadow-lg">
+        <div className="fixed inset-x-0 bottom-[52px] sm:bottom-[58px] md:bottom-20 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-auto md:min-w-[440px] md:rounded-2xl z-[60] border-t md:border border-[#dce4db] bg-white/95 backdrop-blur-md px-4 py-2.5 shadow-xl">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
             <span className="text-xs font-bold text-[#1e2a24] tabular-nums">
               {isFa
@@ -1395,7 +1395,7 @@ export default function MarketplaceCatalog({
               type="button"
               disabled={!selection.products.length}
               onClick={selection.onFinish}
-              className="min-h-11 rounded-full bg-[#304b3d] px-5 text-xs font-bold text-white disabled:opacity-40"
+              className="min-h-10 rounded-full bg-[#304b3d] px-5 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
             >
               {isFa ? 'ادامه بررسی' : 'Continue'}
             </button>

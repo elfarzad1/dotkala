@@ -9,6 +9,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import type { Pool } from 'pg';
+import { getOrLoadSsrSnapshot } from './bootstrapCache';
 import {
   applySeoOverride,
   buildArticleJsonLd,
@@ -299,29 +300,31 @@ async function loadCatalogSnapshot(
     };
   }
 
-  try {
-    const [catRes, sellerRes, prodRes] = await Promise.all([
-      pool.query(
-        'SELECT slug, name_fa, name_en, description_fa, description_en, cover_image, price_inquiry_only FROM public.categories WHERE is_active = true ORDER BY sort_order, id'
-      ),
-      pool.query(
-        "SELECT uid, display_name, display_name_en, company_description, company_slogan, company_logo, location, role, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at DESC LIMIT 500"
-      ),
-      pool.query(`
-        SELECT p.id, p.title_fa, p.title_en, p.description_fa, p.description_en, p.image_url,
-               p.category, p.category_slug, p.seller_id, p.seller_name, p.seller_name_en,
-               p.price, p.stock_status, p.created_at,
-               u.role AS seller_role, u.is_suspended AS seller_suspended,
-               c.name_fa AS cat_name_fa, c.name_en AS cat_name_en, c.price_inquiry_only AS cat_price_inquiry
-        FROM public.products p
-        LEFT JOIN public.users u ON u.uid = p.seller_id
-        LEFT JOIN public.categories c ON c.slug = COALESCE(p.category_slug, p.category)
-        WHERE p.approved = true
-          AND (u.uid IS NULL OR NOT u.is_suspended)
-        ORDER BY p.created_at DESC
-        LIMIT 5000
-      `),
-    ]);
+  return getOrLoadSsrSnapshot(async () => {
+    try {
+      const [catRes, sellerRes, prodRes] = await Promise.all([
+        pool.query(
+          'SELECT slug, name_fa, name_en, description_fa, description_en, cover_image, price_inquiry_only FROM public.categories WHERE is_active = true ORDER BY sort_order, id'
+        ),
+        pool.query(
+          "SELECT uid, display_name, display_name_en, company_description, company_slogan, company_logo, location, role, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at DESC LIMIT 500"
+        ),
+        pool.query(`
+          SELECT p.id, p.title_fa, p.title_en, p.description_fa, p.description_en, p.image_url,
+                 p.category, p.category_slug, p.seller_id, p.seller_name, p.seller_name_en,
+                 p.price, p.stock_status, p.created_at,
+                 u.role AS seller_role, u.is_suspended AS seller_suspended,
+                 c.name_fa AS cat_name_fa, c.name_en AS cat_name_en, c.price_inquiry_only AS cat_price_inquiry
+          FROM public.products p
+          LEFT JOIN public.users u ON u.uid = p.seller_id
+          LEFT JOIN public.categories c ON c.slug = COALESCE(p.category_slug, p.category)
+          WHERE p.approved = true
+            AND COALESCE(p.moderation_status, 'approved') = 'approved'
+            AND (u.uid IS NULL OR NOT u.is_suspended)
+          ORDER BY p.created_at DESC
+          LIMIT 5000
+        `),
+      ]);
 
     const categories: SsrCategoryData[] =
       catRes.rows.length > 0
@@ -380,14 +383,15 @@ async function loadCatalogSnapshot(
       canonicalPath: buildProductCanonicalPath(p, rawSellers, rawProducts),
     }));
 
-    return { categories, sellers, products };
-  } catch {
-    return {
-      categories: DEFAULT_PUBLIC_CATEGORIES,
-      sellers: [],
-      products: [],
-    };
-  }
+      return { categories, sellers, products };
+    } catch {
+      return {
+        categories: DEFAULT_PUBLIC_CATEGORIES,
+        sellers: [],
+        products: [],
+      };
+    }
+  });
 }
 
 async function loadProductRatingsForSsr(
@@ -1323,7 +1327,10 @@ export async function runVpsSeoDiagnostics(params: {
     }
   }
 
-  const ogExists = fs.existsSync(path.join(params.publicDir, 'og-default.jpg'));
+  const ogExists = await fs.promises
+    .access(path.join(params.publicDir, 'og-default.jpg'))
+    .then(() => true)
+    .catch(() => false);
   const isHealthy = geminiApiCheck.status === 'ok' && geminiTcp.reachable;
   const isBlockedOrSanctioned =
     geminiApiCheck.status === 'sanctioned_403' ||

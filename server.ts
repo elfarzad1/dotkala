@@ -9,7 +9,14 @@ import crypto from "node:crypto";
 import { ZipArchive } from "archiver";
 import compression from "compression";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
-import { getOrLoadPublicBootstrap, invalidatePublicBootstrapCache } from "./backend/bootstrapCache";
+import {
+  getCachedSsrHtml,
+  getOrLoadPublicBootstrap,
+  getOrLoadSitemapXml,
+  invalidatePublicBootstrapCache,
+  setCachedSsrHtml,
+} from "./backend/bootstrapCache";
+import { createVisitorAnalyticsRouter } from "./backend/visitorAnalytics";
 import {
   getOrCreateResizedMediaVariant,
   purgeMediaCacheVariants,
@@ -969,6 +976,9 @@ function appendServerLog(
   }
 
   async function resolveAuthContext(req: express.Request): Promise<AuthResolution> {
+    const cachedPromise = (req as any).__npvAuthResolutionPromise as Promise<AuthResolution> | undefined;
+    if (cachedPromise) return cachedPromise;
+    const promise = (async (): Promise<AuthResolution> => {
     if (localAuthEnabled) {
       const token = localSessionToken(req);
       if (!token) return { status: "anonymous" };
@@ -1016,6 +1026,9 @@ function appendServerLog(
         allowDirectChat: false,
       },
     };
+    })();
+    (req as any).__npvAuthResolutionPromise = promise;
+    return promise;
   }
 
   async function resolveOptionalAuthUser(req: express.Request): Promise<{
@@ -1105,10 +1118,10 @@ function appendServerLog(
     return false;
   }
 
-  function validateChatAttachmentUrl(
+  async function validateChatAttachmentUrl(
     rawUrl: unknown,
     actor: AuthenticatedUser
-  ): { ok: true; url?: string } | { ok: false; error: string } {
+  ): Promise<{ ok: true; url?: string } | { ok: false; error: string }> {
     if (rawUrl == null || rawUrl === '') return { ok: true, url: undefined };
     if (typeof rawUrl !== 'string') return { ok: false, error: 'آدرس تصویر پیوست نامعتبر است.' };
     const trimmed = rawUrl.trim().slice(0, 1000);
@@ -1126,7 +1139,7 @@ function appendServerLog(
         return { ok: false, error: 'مسیر فایل تصویر نامعتبر است.' };
       }
       try {
-        const stat = fs.statSync(resolvedFile);
+        const stat = await fs.promises.stat(resolvedFile);
         if (!stat.isFile() || stat.size > CHAT_ATTACHMENT_MAX_BYTES) {
           return { ok: false, error: 'حجم تصویر در چت نباید بیشتر از ۱ مگابایت باشد.' };
         }
@@ -1158,7 +1171,7 @@ function appendServerLog(
           localPool.query('SELECT * FROM public.store_collections ORDER BY sort_order, id'),
           localPool.query('SELECT * FROM public.hero_slides ORDER BY sort_order, created_at'),
           localPool.query("SELECT uid, display_name, display_name_en, role, allow_direct_chat, company_logo, company_slogan, company_description, location, COALESCE(store_sort_order, 1000) AS store_sort_order, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at ASC"),
-          localPool.query('SELECT * FROM public.products WHERE approved = true ORDER BY created_at DESC'),
+          localPool.query('SELECT * FROM public.products WHERE approved = true AND COALESCE(moderation_status, \'approved\') = \'approved\' ORDER BY created_at DESC'),
         ]);
         const json = JSON.stringify({
           categories: categoriesRes.rows,
@@ -1195,8 +1208,8 @@ function appendServerLog(
       const result = actor?.role === 'admin'
         ? await localPool.query('SELECT * FROM public.products ORDER BY created_at DESC')
         : actor?.role === 'seller'
-          ? await localPool.query('SELECT * FROM public.products WHERE approved = true OR seller_id = $1 ORDER BY created_at DESC', [actor.uid])
-          : await localPool.query('SELECT * FROM public.products WHERE approved = true ORDER BY created_at DESC');
+          ? await localPool.query('SELECT * FROM public.products WHERE (approved = true AND COALESCE(moderation_status, \'approved\') = \'approved\') OR seller_id = $1 ORDER BY created_at DESC', [actor.uid])
+          : await localPool.query('SELECT * FROM public.products WHERE approved = true AND COALESCE(moderation_status, \'approved\') = \'approved\' ORDER BY created_at DESC');
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ products: result.rows });
     } catch (err) {
@@ -1211,6 +1224,18 @@ function appendServerLog(
   if (localAuthEnabled && localPool) app.use('/api/local-addresses', localAddressesRouter(localPool));
   if (localAuthEnabled && localPool) app.use('/api/local-coupons', localCouponsRouter(localPool));
   if (localAuthEnabled && localPool) app.use('/api/local-questions', localQuestionsRouter(localPool));
+  app.use('/api', createVisitorAnalyticsRouter({
+    pool: localPool,
+    localAuthEnabled,
+    resolveOptionalActor: async (req) => {
+      const { authUser } = await resolveOptionalAuthUser(req);
+      return authUser ? { uid: authUser.uid, role: authUser.role, displayName: authUser.displayName } : null;
+    },
+    requireAdminActor: async (req, res) => {
+      const ctx = await requireAdmin(req, res);
+      return ctx ? { uid: ctx.authUser.uid, role: ctx.authUser.role, displayName: ctx.authUser.displayName } : null;
+    },
+  }));
   if (localAuthEnabled && localPool) {
     const localData = process.env.APP_DATA_DIR ? path.resolve(process.env.APP_DATA_DIR) : path.join(process.cwd(), '.local-data');
     const uploadsRoot = path.join(localData, 'uploads');
@@ -1418,7 +1443,7 @@ function appendServerLog(
       if (typeof productId !== 'string' || !['click', 'favorite', 'simulate'].includes(action)) return res.status(400).json({ error: 'Invalid interaction.' });
       try {
         if (!localPool) throw new Error('Database unavailable');
-        const product = await localPool.query('SELECT id, title_fa, category, tags FROM public.products WHERE id = $1 AND approved = true', [productId]);
+        const product = await localPool.query('SELECT id, title_fa, category, tags FROM public.products WHERE id = $1 AND approved = true AND COALESCE(moderation_status, \'approved\') = \'approved\'', [productId]);
         if (!product.rows[0]) return res.status(404).json({ error: 'Product not found.' });
         const item = product.rows[0];
         await localPool.query('INSERT INTO public.interactions (id,user_id,product_id,product_title,category,tags,action,timestamp) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [`interaction-${crypto.randomUUID()}`, authUser?.uid || null, item.id, item.title_fa, item.category, item.tags || [], action, Date.now()]);
@@ -3402,97 +3427,102 @@ function appendServerLog(
   // Dynamic XML Sitemap Generator (Supports single sitemap or paginated sitemapindex above 1000 products)
   app.get("/sitemap.xml", async (req, res) => {
     const baseUrl = resolvePublicBaseUrl(req);
-    const now = new Date().toISOString();
-
     if (localAuthEnabled && !localPool) {
       return res.status(503).send("Sitemap unavailable.");
     }
 
-    const data = await loadSitemapDataFromBackend({
-      pool: localPool,
-      localAuthEnabled,
-      inMemoryArticles: magazineArticlesDb,
-    });
+    const xml = await getOrLoadSitemapXml(`sitemap:${baseUrl}:/sitemap.xml`, async () => {
+      const now = new Date().toISOString();
+      const data = await loadSitemapDataFromBackend({
+        pool: localPool,
+        localAuthEnabled,
+        inMemoryArticles: magazineArticlesDb,
+      });
 
-    if (data.products.length > SITEMAP_PRODUCT_PAGE_SIZE) {
-      const productPages = Math.ceil(data.products.length / SITEMAP_PRODUCT_PAGE_SIZE);
-      const childPaths = [
-        "/sitemap-core.xml",
-        ...Array.from({ length: productPages }, (_, idx) => `/sitemap-products-${idx + 1}.xml`),
-      ];
-      const indexXml = buildSitemapIndexXml(baseUrl, childPaths, now);
-      res.setHeader("Content-Type", "application/xml; charset=utf-8");
-      res.setHeader("Cache-Control", "public, max-age=3600");
-      return res.send(indexXml);
-    }
+      if (data.products.length > SITEMAP_PRODUCT_PAGE_SIZE) {
+        const productPages = Math.ceil(data.products.length / SITEMAP_PRODUCT_PAGE_SIZE);
+        const childPaths = [
+          "/sitemap-core.xml",
+          ...Array.from({ length: productPages }, (_, idx) => `/sitemap-products-${idx + 1}.xml`),
+        ];
+        return buildSitemapIndexXml(baseUrl, childPaths, now);
+      }
 
-    const xml = buildSitemapXml({
-      baseUrl,
-      staticLastmod: now,
-      categories: data.categories,
-      stores: data.stores,
-      products: data.products,
-      articles: data.articles,
+      return buildSitemapXml({
+        baseUrl,
+        staticLastmod: now,
+        categories: data.categories,
+        stores: data.stores,
+        products: data.products,
+        articles: data.articles,
+      });
     });
 
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=3600");
-    return res.send(xml);
+    return res.send(xml || "");
   });
 
   app.get("/sitemap-core.xml", async (req, res) => {
     const baseUrl = resolvePublicBaseUrl(req);
-    const now = new Date().toISOString();
-    const data = await loadSitemapDataFromBackend({
-      pool: localPool,
-      localAuthEnabled,
-      inMemoryArticles: magazineArticlesDb,
-    });
-    const xml = buildSitemapXml({
-      baseUrl,
-      staticLastmod: now,
-      categories: data.categories,
-      stores: data.stores,
-      products: [],
-      articles: data.articles,
+    const xml = await getOrLoadSitemapXml(`sitemap:${baseUrl}:/sitemap-core.xml`, async () => {
+      const now = new Date().toISOString();
+      const data = await loadSitemapDataFromBackend({
+        pool: localPool,
+        localAuthEnabled,
+        inMemoryArticles: magazineArticlesDb,
+      });
+      return buildSitemapXml({
+        baseUrl,
+        staticLastmod: now,
+        categories: data.categories,
+        stores: data.stores,
+        products: [],
+        articles: data.articles,
+      });
     });
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=3600");
-    return res.send(xml);
+    return res.send(xml || "");
   });
 
   app.get("/sitemap-products-:page.xml", async (req, res) => {
     const baseUrl = resolvePublicBaseUrl(req);
     const pageNum = Math.max(1, Number.parseInt(String(req.params.page || "1"), 10) || 1);
-    const data = await loadSitemapDataFromBackend({
-      pool: localPool,
-      localAuthEnabled,
-      inMemoryArticles: magazineArticlesDb,
+    const xml = await getOrLoadSitemapXml(`sitemap:${baseUrl}:/sitemap-products-${pageNum}.xml`, async () => {
+      const data = await loadSitemapDataFromBackend({
+        pool: localPool,
+        localAuthEnabled,
+        inMemoryArticles: magazineArticlesDb,
+      });
+      const start = (pageNum - 1) * SITEMAP_PRODUCT_PAGE_SIZE;
+      const slice = data.products.slice(start, start + SITEMAP_PRODUCT_PAGE_SIZE);
+      if (!slice.length) {
+        return null;
+      }
+      const entries = slice.map((prod) => {
+        const p = prod.canonicalPath.startsWith("/") ? prod.canonicalPath : `/${prod.canonicalPath}`;
+        const loc = `${baseUrl}${p}`;
+        const img =
+          prod.imageUrl && !/^(data|blob):/i.test(prod.imageUrl) && !prod.imageUrl.toLowerCase().endsWith(".svg")
+            ? prod.imageUrl.startsWith("/")
+              ? `${baseUrl}${prod.imageUrl}`
+              : /^https?:\/\//i.test(prod.imageUrl)
+              ? prod.imageUrl
+              : ""
+            : "";
+        const imgXml = img
+          ? `<image:image><image:loc>${escapeXml(img)}</image:loc>${
+              prod.title ? `<image:title>${escapeXml(prod.title)}</image:title>` : ""
+            }</image:image>`
+          : "";
+        return `<url><loc>${escapeXml(loc)}</loc><lastmod>${escapeXml(prod.lastmod || new Date().toISOString())}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority>${imgXml}</url>`;
+      });
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n  ${entries.join("\n  ")}\n</urlset>`;
     });
-    const start = (pageNum - 1) * SITEMAP_PRODUCT_PAGE_SIZE;
-    const slice = data.products.slice(start, start + SITEMAP_PRODUCT_PAGE_SIZE);
-    if (!slice.length) {
+    if (!xml) {
       return res.status(404).send("Sitemap page not found.");
     }
-    const entries = slice.map((prod) => {
-      const p = prod.canonicalPath.startsWith("/") ? prod.canonicalPath : `/${prod.canonicalPath}`;
-      const loc = `${baseUrl}${p}`;
-      const img =
-        prod.imageUrl && !/^(data|blob):/i.test(prod.imageUrl) && !prod.imageUrl.toLowerCase().endsWith(".svg")
-          ? prod.imageUrl.startsWith("/")
-            ? `${baseUrl}${prod.imageUrl}`
-            : /^https?:\/\//i.test(prod.imageUrl)
-            ? prod.imageUrl
-            : ""
-          : "";
-      const imgXml = img
-        ? `<image:image><image:loc>${escapeXml(img)}</image:loc>${
-            prod.title ? `<image:title>${escapeXml(prod.title)}</image:title>` : ""
-          }</image:image>`
-        : "";
-      return `<url><loc>${escapeXml(loc)}</loc><lastmod>${escapeXml(prod.lastmod || new Date().toISOString())}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority>${imgXml}</url>`;
-    });
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n  ${entries.join("\n  ")}\n</urlset>`;
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=3600");
     return res.send(xml);
@@ -3675,6 +3705,7 @@ ${articleItems.join("\n")}
         },
         req
       );
+      invalidatePublicBootstrapCache();
       return res.json({ override: saved });
     } catch (err: any) {
       return res.status(503).json({ error: err?.message || "ذخیره متاتگ سئو ناموفق بود." });
@@ -3687,6 +3718,7 @@ ${articleItems.join("\n")}
     try {
       const deleted = await deleteSeoOverrideById(localPool, localAuthEnabled, seoOverrideDiskAdapter, req.params.id);
       if (!deleted) return res.status(404).json({ error: "رکورد سئو یافت نشد." });
+      invalidatePublicBootstrapCache();
       return res.json({ ok: true });
     } catch (err: any) {
       return res.status(503).json({ error: err?.message || "حذف رکورد سئو ناموفق بود." });
@@ -4497,6 +4529,7 @@ ${articleItems.join("\n")}
       },
       req
     );
+    invalidatePublicBootstrapCache();
     return res.json({ status: "success", article, total: magazineArticlesDb.length });
   });
 
@@ -4520,6 +4553,7 @@ ${articleItems.join("\n")}
       saveArticlesToDisk(magazineArticlesDb);
     }
 
+    invalidatePublicBootstrapCache();
     appendServerLog(
       {
         level: "warn",
@@ -4695,7 +4729,7 @@ ${articleItems.join("\n")}
       return res.status(400).json({ error: "Text, attachmentUrl, or productRef is required" });
     }
 
-    const attachmentCheck = validateChatAttachmentUrl(attachmentUrl, authUser);
+    const attachmentCheck = await validateChatAttachmentUrl(attachmentUrl, authUser);
     if ('error' in attachmentCheck) {
       return res.status(400).json({ error: attachmentCheck.error });
     }
@@ -5015,7 +5049,7 @@ ${articleItems.join("\n")}
     const targetUserId = existingThreadMsgs[0]?.userId || trimmedThreadId.split("__seller__")[0] || trimmedThreadId;
     const targetUserName = existingThreadMsgs[0]?.userName || "کاربر";
 
-    const sellerAttachmentCheck = validateChatAttachmentUrl(attachmentUrl, authCtx.authUser);
+    const sellerAttachmentCheck = await validateChatAttachmentUrl(attachmentUrl, authCtx.authUser);
     if ('error' in sellerAttachmentCheck) {
       return res.status(400).json({ error: sellerAttachmentCheck.error });
     }
@@ -5073,7 +5107,7 @@ ${articleItems.join("\n")}
       return res.status(400).json({ error: "threadId and text/attachmentUrl are required" });
     }
 
-    const adminAttachmentCheck = validateChatAttachmentUrl(attachmentUrl, authCtx.authUser);
+    const adminAttachmentCheck = await validateChatAttachmentUrl(attachmentUrl, authCtx.authUser);
     if ('error' in adminAttachmentCheck) {
       return res.status(400).json({ error: adminAttachmentCheck.error });
     }
@@ -5733,13 +5767,18 @@ Return strictly JSON matching this structure:
 
   const PUBLIC_TABLES_WHITELIST = new Set<string>(POSTGRES_EXPORT_TABLES);
 
-  function collectFilesRecursively(dir: string, baseDir: string, out: Array<{ zipPath: string; diskPath: string }>) {
-    if (!fs.existsSync(dir)) return;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  async function collectFilesRecursively(dir: string, baseDir: string, out: Array<{ zipPath: string; diskPath: string }>) {
+    try {
+      await fs.promises.access(dir);
+    } catch {
+      return;
+    }
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        collectFilesRecursively(fullPath, baseDir, out);
+        await collectFilesRecursively(fullPath, baseDir, out);
       } else if (entry.isFile()) {
         const rel = path.relative(baseDir, fullPath).replace(/\\/g, "/");
         out.push({ zipPath: `media/${rel}`, diskPath: fullPath });
@@ -5781,7 +5820,7 @@ Return strictly JSON matching this structure:
 
       const uploadsDir = path.join(DATA_DIR, "uploads");
       const mediaFiles: Array<{ zipPath: string; diskPath: string }> = [];
-      collectFilesRecursively(uploadsDir, uploadsDir, mediaFiles);
+      await collectFilesRecursively(uploadsDir, uploadsDir, mediaFiles);
 
       const dateStr = new Date().toISOString().slice(0, 10);
       const manifest = {
@@ -5855,22 +5894,28 @@ Return strictly JSON matching this structure:
       const authCtx = await requireAdmin(req, res);
       if (!authCtx) return;
 
-      const checkDiskFileEncrypted = (filePath: string) => {
-        if (!fs.existsSync(filePath)) return { exists: false, encrypted: true };
+      const checkDiskFileEncrypted = async (filePath: string) => {
         try {
-          const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+          await fs.promises.access(filePath);
+        } catch {
+          return { exists: false, encrypted: true };
+        }
+        try {
+          const raw = await fs.promises.readFile(filePath, "utf-8");
+          const parsed = JSON.parse(raw);
           return { exists: true, encrypted: parsed?.__npv_enc === "aes-256-gcm" };
         } catch {
           return { exists: true, encrypted: false };
         }
       };
 
-      const diskEncryption = {
-        chatDb: checkDiskFileEncrypted(CHAT_FILE),
-        chatSettings: checkDiskFileEncrypted(CHAT_SETTINGS_FILE),
-        serverLogs: checkDiskFileEncrypted(SERVER_LOGS_FILE),
-        mobileUsers: checkDiskFileEncrypted(MOBILE_USERS_FILE),
-      };
+      const [chatDb, chatSettings, serverLogs, mobileUsers] = await Promise.all([
+        checkDiskFileEncrypted(CHAT_FILE),
+        checkDiskFileEncrypted(CHAT_SETTINGS_FILE),
+        checkDiskFileEncrypted(SERVER_LOGS_FILE),
+        checkDiskFileEncrypted(MOBILE_USERS_FILE),
+      ]);
+      const diskEncryption = { chatDb, chatSettings, serverLogs, mobileUsers };
 
       const dbStatus = {
         localAuthMode: localAuthEnabled,
@@ -5912,6 +5957,13 @@ Return strictly JSON matching this structure:
       }
 
       const uploadsDir = path.join(DATA_DIR, "uploads");
+      let mediaUploadsDirExists = false;
+      try {
+        await fs.promises.access(uploadsDir);
+        mediaUploadsDirExists = true;
+      } catch {
+        mediaUploadsDirExists = false;
+      }
       return res.json({
         status: "success",
         checkedAt: new Date().toISOString(),
@@ -5920,7 +5972,7 @@ Return strictly JSON matching this structure:
           nodeEnv: process.env.NODE_ENV || "development",
           dbHost: process.env.KAFPOOSH_DB_HOST || "127.0.0.1",
           dbName: process.env.KAFPOOSH_DB_NAME || "kafpoosh",
-          mediaUploadsDirExists: fs.existsSync(uploadsDir),
+          mediaUploadsDirExists,
         },
         env: {
           hasDbPassword: Boolean((process.env.KAFPOOSH_DB_PASSWORD || "").trim()),
@@ -6148,23 +6200,85 @@ Return strictly JSON matching this structure:
           CREATE INDEX IF NOT EXISTS idx_users_sellers_public_sort
             ON public.users ((COALESCE(store_sort_order, 1000)), created_at)
             WHERE role = 'seller' AND NOT is_suspended;
+          ALTER TABLE IF EXISTS public.products
+            ADD COLUMN IF NOT EXISTS moderation_status text NOT NULL DEFAULT 'approved',
+            ADD COLUMN IF NOT EXISTS rejection_reason text,
+            ADD COLUMN IF NOT EXISTS ar_aspect_ratio double precision;
+          UPDATE public.products
+          SET moderation_status = CASE
+            WHEN approved = true THEN 'approved'
+            WHEN rejection_reason IS NOT NULL AND trim(rejection_reason) <> '' THEN 'rejected'
+            ELSE 'pending'
+          END;
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint WHERE conname = 'chk_products_moderation_status'
+            ) THEN
+              ALTER TABLE public.products
+                ADD CONSTRAINT chk_products_moderation_status
+                CHECK (moderation_status IN ('pending', 'approved', 'rejected'));
+            END IF;
+          END $$;
+          CREATE INDEX IF NOT EXISTS idx_products_moderation_status
+            ON public.products (moderation_status, created_at DESC);
+          CREATE TABLE IF NOT EXISTS public.visitor_logs (
+            id text PRIMARY KEY,
+            session_id text NOT NULL,
+            user_id text,
+            user_role text NOT NULL DEFAULT 'guest',
+            user_name text,
+            path text NOT NULL,
+            page_type text NOT NULL DEFAULT 'other',
+            entity_id text,
+            entity_title text,
+            device_type text NOT NULL DEFAULT 'desktop',
+            browser_name text NOT NULL DEFAULT 'Other',
+            os_name text NOT NULL DEFAULT 'Other',
+            referrer_host text NOT NULL DEFAULT 'direct',
+            screen_width integer,
+            ip_hash text,
+            is_bot boolean NOT NULL DEFAULT false,
+            created_at bigint NOT NULL DEFAULT (extract(epoch from now()) * 1000)::bigint
+          );
+          CREATE INDEX IF NOT EXISTS idx_visitor_logs_created_at
+            ON public.visitor_logs (created_at DESC)
+            WHERE is_bot = false;
+          CREATE INDEX IF NOT EXISTS idx_visitor_logs_page_entity
+            ON public.visitor_logs (page_type, entity_id, created_at DESC)
+            WHERE is_bot = false;
+          CREATE INDEX IF NOT EXISTS idx_visitor_logs_session_created
+            ON public.visitor_logs (session_id, created_at DESC)
+            WHERE is_bot = false;
+          CREATE INDEX IF NOT EXISTS idx_visitor_logs_retention
+            ON public.visitor_logs (created_at);
+          CREATE INDEX IF NOT EXISTS idx_orders_created_at_desc
+            ON public.orders (created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_orders_user_created_desc
+            ON public.orders (user_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_order_items_order_seller
+            ON public.order_items (order_id, seller_id);
+          CREATE INDEX IF NOT EXISTS idx_order_items_seller_id
+            ON public.order_items (seller_id, order_id);
         `).catch((err) => logWarn({ category: "postgres", action: "SCHEMA_AUTO_UPGRADE_WARNING", message: err?.message || "Schema upgrade warning" }));
       }
 
       const runAuthAndOtpPurge = async () => {
         if (!localAuthEnabled || !localPool) return;
         const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        const ninetyDaysAgoMs = Date.now() - 90 * 24 * 60 * 60 * 1000;
         try {
-          const [sessionsDel, otpDel] = await Promise.all([
+          const [sessionsDel, otpDel, visitorDel] = await Promise.all([
             localPool.query("DELETE FROM app_private.sessions WHERE expires_at < now() - interval '1 day' OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '7 days')"),
             localPool.query("DELETE FROM public.otp_challenges WHERE created_at < $1", [sevenDaysAgoMs]),
+            localPool.query("DELETE FROM public.visitor_logs WHERE created_at < $1", [ninetyDaysAgoMs]).catch(() => ({ rowCount: 0 })),
           ]);
-          if ((sessionsDel.rowCount || 0) > 0 || (otpDel.rowCount || 0) > 0) {
+          if ((sessionsDel.rowCount || 0) > 0 || (otpDel.rowCount || 0) > 0 || (visitorDel.rowCount || 0) > 0) {
             logInfo({
               category: "postgres",
               action: "EXPIRED_AUTH_PURGE",
-              message: "Purged expired sessions and old OTP challenges",
-              meta: { purgedSessions: sessionsDel.rowCount || 0, purgedOtps: otpDel.rowCount || 0 },
+              message: "Purged expired sessions, old OTP challenges, and aged visitor analytics",
+              meta: { purgedSessions: sessionsDel.rowCount || 0, purgedOtps: otpDel.rowCount || 0, purgedVisitors: visitorDel.rowCount || 0 },
             });
           }
         } catch (err) {
@@ -6343,10 +6457,27 @@ Return strictly JSON matching this structure:
         );
         app.get("*", async (req, res) => {
           try {
+            const baseUrl = resolvePublicBaseUrl(req);
+            const hasSessionCookie = Boolean(localSessionToken(req) || previewSessionToken(req));
+            const queryKeys = Object.keys(req.query || {}).filter((k) => k !== "lang");
+            const canCacheHtml = !hasSessionCookie && queryKeys.length === 0;
+            const langKey = req.query.lang === "en" ? "en" : "fa";
+            const cacheKey = `${baseUrl}|${req.path}|${langKey}`;
+
+            if (canCacheHtml) {
+              const hit = getCachedSsrHtml(cacheKey);
+              if (hit) {
+                res.status(hit.statusCode);
+                res.setHeader("Content-Type", "text/html; charset=utf-8");
+                res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+                return res.send(hit.html);
+              }
+            }
+
             const meta = await resolveSsrPageForRequest({
               pathname: req.path,
               query: req.query as Record<string, unknown>,
-              baseUrl: resolvePublicBaseUrl(req),
+              baseUrl,
               pool: localPool,
               localAuthEnabled,
               inMemoryArticles: magazineArticlesDb,
@@ -6355,6 +6486,9 @@ Return strictly JSON matching this structure:
               siteNameEn: SEO_SITE_NAME_EN,
             });
             const finalHtml = injectSsrHtml(distIndexHtml, meta);
+            if (canCacheHtml) {
+              setCachedSsrHtml(cacheKey, finalHtml, meta.statusCode);
+            }
             res.status(meta.statusCode);
             res.setHeader("Content-Type", "text/html; charset=utf-8");
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");

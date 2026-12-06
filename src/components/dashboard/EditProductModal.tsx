@@ -120,18 +120,10 @@ export function EditProductModal({
 
   const handleWidthChange = (val: string) => {
     setWidth(val);
-    const wNum = parseFloat(val);
-    if (wNum && imageAspect && wNum > 0) {
-      setHeight(Math.round(wNum / imageAspect).toString());
-    }
   };
 
   const handleHeightChange = (val: string) => {
     setHeight(val);
-    const hNum = parseFloat(val);
-    if (hNum && imageAspect && hNum > 0) {
-      setWidth(Math.round(hNum * imageAspect).toString());
-    }
   };
   
   const [saving, setSaving] = useState(false);
@@ -360,6 +352,7 @@ export function EditProductModal({
         tags: parsedTags.filter((tag) => !tag.startsWith('collection:')),
         width: parseFloat(width) || 100,
         height: parseFloat(height) || 100,
+        arAspectRatio: imageAspect ?? product.arAspectRatio ?? null,
         unitLabelFa: unitLabelFa.trim() || null,
         unitLabelEn: unitLabelEn.trim() || null,
         maxOrderQty: parsedMaxQty,
@@ -430,6 +423,28 @@ export function EditProductModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[75vh] overflow-y-auto scrollbar-thin">
+          {product.moderationStatus === 'rejected' && (
+            <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs space-y-1.5">
+              <div className="font-black flex items-center gap-1.5 text-rose-300">
+                <span>
+                  {isFa
+                    ? 'این محصول توسط مدیریت رد شده است — دلیل رد:'
+                    : 'Rejected by Admin — Reason:'}
+                </span>
+              </div>
+              <p className="leading-5 text-rose-100">
+                {product.rejectionReason || (isFa ? 'نیاز به بررسی و اصلاح مشخصات دارد.' : 'Please review and fix product details.')}
+              </p>
+              {user?.role !== 'admin' && (
+                <p className="text-[11px] text-rose-300/90">
+                  {isFa
+                    ? 'پس از انجام اصلاحات و ذخیره، محصول به‌طور خودکار در صف بررسی مجدد مدیریت قرار می‌گیرد.'
+                    : 'Saving your edits will automatically re-submit this product for Admin review.'}
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="space-y-1">
             <label className="block space-y-1">
               <span className="text-[11px] text-slate-400">
@@ -959,28 +974,6 @@ export function EditProductModal({
                 })}
               </div>
             )}
-            {imageAspect && (
-              <div className="flex items-center justify-between p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>
-                    {isFa 
-                      ? `نسبت ابعاد عکس: ۱ به ${(1 / imageAspect).toFixed(2)} (همگام با تصویر)`
-                      : `Image Aspect Ratio: 1 : ${(1 / imageAspect).toFixed(2)}`}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const wNum = parseFloat(width) || 150;
-                    setHeight(Math.round(wNum / imageAspect).toString());
-                  }}
-                  className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] font-bold transition-all cursor-pointer"
-                >
-                  {isFa ? 'تطبیق ابعاد' : 'Sync Ratio'}
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Per-product Ordering Unit & Max Qty Override */}
@@ -1188,7 +1181,13 @@ export function EditProductModal({
                 ) : (
                   <>
                     <Check className="w-3.5 h-3.5" />
-                    {isFa ? 'ذخیره تغییرات' : 'Save Changes'}
+                    {product.moderationStatus === 'rejected' && user?.role !== 'admin'
+                      ? isFa
+                        ? 'ذخیره اصلاحات و ارسال مجدد'
+                        : 'Save & Resubmit'
+                      : isFa
+                      ? 'ذخیره تغییرات'
+                      : 'Save Changes'}
                   </>
                 )}
               </button>

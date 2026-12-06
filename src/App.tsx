@@ -12,26 +12,23 @@ import { createSlug } from './utils/seo';
 import { productPath, productIdFromPath, storePath, resolveProductPath, resolveStorePath } from './utils/productPath';
 import { resolveBaseType, resolveCategoryDef, getEffectiveProductCategorySlug, CORE_BASE_TYPES } from './utils/productCategories';
 import { isProductPubliclyVisible } from './utils/productVisibility';
+import { trackPageVisit, TrackedPageType } from './utils/visitorTracker';
 import { Code } from 'lucide-react';
 import ErrorBoundary from './components/common/ErrorBoundary';
 
 const AuthPortal = lazy(() => import('./components/AuthPortal'));
 const IframeEmbedModal = lazy(() => import('./components/IframeEmbedModal'));
-const ProductActionModal = lazy(() => import('./components/ProductDetailsPage'));
+const ProductDetailsPage = lazy(() => import('./components/ProductDetailsPage'));
 const DecorGateway = lazy(() => import('./components/DecorGateway'));
 const BestProducts = lazy(() => import('./components/BestProducts'));
 const FloatingChatWidget = lazy(() => import('./components/chat/FloatingChatWidget'));
 
 const CategorySelection = lazy(() => import('./components/CategorySelection'));
 const DashboardPanels = lazy(() => import('./components/DashboardPanels'));
-const ProductSelectScreen = lazy(() => import('./components/ProductSelectScreen'));
-const RugViewer = lazy(() => import('./components/RugViewer'));
-const TableRugViewer = lazy(() => import('./components/TableRugViewer'));
-const WallCoveringViewer = lazy(() => import('./components/WallCoveringViewer'));
-const FloorCoveringViewer = lazy(() => import('./components/FloorCoveringViewer'));
+const RugExpoSelectScreen = lazy(() => import('./components/RugExpoSelectScreen'));
+const StudioARViewer = lazy(() => import('./components/StudioARViewer'));
 const RugExpoViewer = lazy(() => import('./components/RugExpoViewer'));
 const FinalSelectionTest = lazy(() => import('./components/FinalSelectionTest'));
-const Select5RugsStep = lazy(() => import('./components/premadeDecor/Select5RugsStep'));
 const SelectDecorSceneStep = lazy(() => import('./components/premadeDecor/SelectDecorSceneStep'));
 const PremadeDecorViewer = lazy(() => import('./components/premadeDecor/PremadeDecorViewer'));
 const CompanyProductsScreen = lazy(() => import('./components/CompanyProductsScreen'));
@@ -181,6 +178,84 @@ export default function App() {
     window.dispatchEvent(new PopStateEvent('popstate'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || loading) return;
+    const currentPath = window.location.pathname || '/';
+    let pageType: TrackedPageType = 'other';
+    let entityId: string | null = null;
+    let entityTitle: string | null = null;
+
+    if (showAccount) {
+      pageType = 'dashboard';
+      entityTitle = user?.role === 'admin' ? 'پنل مدیریت' : user?.role === 'seller' ? 'پنل فروشنده' : 'پنل کاربری';
+    } else if (activeModalProduct) {
+      pageType = 'product';
+      entityId = activeModalProduct.id;
+      entityTitle = activeModalProduct.titleFa || activeModalProduct.titleEn || null;
+    } else if (showCart) {
+      pageType = 'cart';
+      entityTitle = 'سبد خرید';
+    } else if (staticPage === 'blog') {
+      pageType = 'blog';
+      entityId = blogArticleSlug || null;
+      entityTitle = blogArticleSlug ? `مقاله ${blogArticleSlug}` : 'مجله و وبلاگ';
+    } else if (staticPage === 'about') {
+      pageType = 'about';
+      entityTitle = 'درباره ما';
+    } else if (staticPage === 'contact') {
+      pageType = 'contact';
+      entityTitle = 'تماس با ما';
+    } else if (staticPage === 'terms' || staticPage === 'privacy' || staticPage === 'return-policy') {
+      pageType = 'legal';
+      entityId = staticPage;
+      entityTitle = staticPage;
+    } else if (storeId) {
+      pageType = 'store';
+      entityId = storeId;
+      const storeSeller = allUserProfiles.find((p) => p.uid === storeId);
+      entityTitle = storeSeller?.displayName || storeSeller?.displayNameEn || storeId;
+    } else if (activeCategory === 'rug-expo' || activeCategory === 'premade-decor' || activeCategory === 'final-selection-test' || showSim) {
+      pageType = 'studio';
+      entityId = selectedProductId || activeCategory || null;
+      entityTitle = activeCategory || 'شبیه‌ساز سه‌بعدی';
+    } else if (activeCategory || bestCategory !== null) {
+      pageType = 'catalog';
+      entityId = activeCategory || (bestCategory ? `best:${bestCategory}` : 'best');
+      const catDef = categories.find((c) => c.slug === activeCategory);
+      entityTitle = catDef?.nameFa || entityId;
+    } else if (showGateway || showStore || currentPath === '/' || currentPath === '/dotkala' || currentPath === '/decor') {
+      pageType = 'home';
+      entityTitle = showStore ? 'بازار دات‌کالا' : 'صفحه اصلی';
+    }
+
+    const timer = window.setTimeout(() => {
+      trackPageVisit({
+        path: currentPath,
+        pageType,
+        entityId,
+        entityTitle,
+      });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [
+    loading,
+    showGateway,
+    showStore,
+    showCart,
+    showAccount,
+    showSim,
+    storeId,
+    activeCategory,
+    bestCategory,
+    staticPage,
+    blogArticleSlug,
+    activeModalProduct?.id,
+    selectedProductId,
+    allUserProfiles,
+    categories,
+    user?.role,
+  ]);
 
   useEffect(() => {
     const syncRoute = () => {
@@ -384,6 +459,12 @@ export default function App() {
           const pid = params.get('productId') || params.get('p') || navigationState?.productId;
           if (simActive && pid) {
             setSelectedProductId(pid);
+            const pool = allProducts.length ? allProducts : products;
+            const simProduct = pool.find((item: any) => item.id === pid);
+            if (simProduct && canViewProduct(simProduct)) {
+              if (simProduct.width) setCustomWidth(simProduct.width);
+              if (simProduct.height) setCustomHeight(simProduct.height);
+            }
           }
         } else if (!loading) {
           setStoreId(null);
@@ -966,7 +1047,7 @@ export default function App() {
 
   if (bestCategory !== null) {
     return <><Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال بارگذاری...</div>}><BestProducts products={publicProducts} selectedCategory={bestCategory || null} onSelectCategory={category => { window.history.pushState({ npvNavigation: true }, '', `/dotkala/best-products/${category}`); setBestCategory(category); }} onProduct={openProductDetails} onOpenCart={openCartPage} onBack={() => { const path = bestCategory ? '/dotkala/best-products' : '/dotkala'; window.history.replaceState({ npvNavigation: true }, '', path); setBestCategory(bestCategory ? '' : null); if (!bestCategory) setShowStore(true); }} /></Suspense>
-      {activeModalProduct && <Suspense fallback={null}><ProductActionModal isOpen={!!activeModalProduct} onClose={closeProductDetails} product={activeModalProduct} onSelectProduct={setActiveModalProduct} language={language} theme={theme} onLaunchAR={value => { setBestCategory(null); handleLaunchAR(value); }} onLaunchDecor={(product, more) => { setBestCategory(null); handleLaunchDecor(product, more); }} onLaunchAtelier={(product, more) => { setBestCategory(null); handleLaunchAtelier(product, more); }} onLaunch3DSim={value => { setBestCategory(null); handleLaunch3DSim(value); }} onViewSellerBoutique={value => { setBestCategory(null); handleViewSellerBoutique(value); }} onOpenCart={() => { setBestCategory(null); openCartPage(); }} /></Suspense>}
+      {activeModalProduct && <Suspense fallback={null}><ProductDetailsPage isOpen={!!activeModalProduct} onClose={closeProductDetails} product={activeModalProduct} onSelectProduct={setActiveModalProduct} language={language} theme={theme} onLaunchAR={value => { setBestCategory(null); handleLaunchAR(value); }} onLaunchDecor={(product, more) => { setBestCategory(null); handleLaunchDecor(product, more); }} onLaunchAtelier={(product, more) => { setBestCategory(null); handleLaunchAtelier(product, more); }} onLaunch3DSim={value => { setBestCategory(null); handleLaunch3DSim(value); }} onViewSellerBoutique={value => { setBestCategory(null); handleViewSellerBoutique(value); }} onOpenCart={() => { setBestCategory(null); openCartPage(); }} /></Suspense>}
       {isAuthModalOpen && <Suspense fallback={null}><AuthPortal onClose={closeAuthModal} language={language} noticeMessage={authModalNotice} /></Suspense>}{accountPanel}<Suspense fallback={null}><FloatingChatWidget language={language} /></Suspense></>;
   }
 
@@ -1008,7 +1089,7 @@ export default function App() {
         </ErrorBoundary>
         {activeModalProduct && (
           <Suspense fallback={null}>
-            <ProductActionModal
+            <ProductDetailsPage
               isOpen={!!activeModalProduct}
               onClose={closeProductDetails}
               product={activeModalProduct} onSelectProduct={setActiveModalProduct}
@@ -1068,7 +1149,7 @@ export default function App() {
       </Suspense>
       {activeModalProduct && (
         <Suspense fallback={null}>
-          <ProductActionModal
+          <ProductDetailsPage
             isOpen={!!activeModalProduct}
             onClose={closeProductDetails}
             product={activeModalProduct} onSelectProduct={setActiveModalProduct}
@@ -1104,7 +1185,7 @@ export default function App() {
       ) : (
         <NotFoundPage language={language} reason="store" onNavigate={navigateToPath} />
       )}
-    </Suspense>{activeModalProduct && <Suspense fallback={null}><ProductActionModal isOpen={!!activeModalProduct} onClose={closeProductDetails} product={activeModalProduct} onSelectProduct={setActiveModalProduct} language={language} theme={theme} onLaunchAR={handleLaunchAR} onLaunchDecor={handleLaunchDecor} onLaunchAtelier={handleLaunchAtelier} onLaunch3DSim={handleLaunch3DSim} onViewSellerBoutique={handleViewSellerBoutique} onOpenCart={openCartPage} /></Suspense>}{isAuthModalOpen && <Suspense fallback={null}><AuthPortal onClose={closeAuthModal} language={language} noticeMessage={authModalNotice} /></Suspense>}{accountPanel}<Suspense fallback={null}><FloatingChatWidget language={language} /></Suspense></>;
+    </Suspense>{activeModalProduct && <Suspense fallback={null}><ProductDetailsPage isOpen={!!activeModalProduct} onClose={closeProductDetails} product={activeModalProduct} onSelectProduct={setActiveModalProduct} language={language} theme={theme} onLaunchAR={handleLaunchAR} onLaunchDecor={handleLaunchDecor} onLaunchAtelier={handleLaunchAtelier} onLaunch3DSim={handleLaunch3DSim} onViewSellerBoutique={handleViewSellerBoutique} onOpenCart={openCartPage} /></Suspense>}{isAuthModalOpen && <Suspense fallback={null}><AuthPortal onClose={closeAuthModal} language={language} noticeMessage={authModalNotice} /></Suspense>}{accountPanel}<Suspense fallback={null}><FloatingChatWidget language={language} /></Suspense></>;
   }
 
   return (
@@ -1161,16 +1242,30 @@ export default function App() {
         />
       ) : activeCategory === 'premade-decor' ? (
         premadeDecorStep === 'select-rugs' ? (
-          <Select5RugsStep
-            initialSelectedRugs={premadeSelectedRugs}
-            onBack={goBackToStore}
-            onProceedToDecor={(selectedRugs) => {
-              setPremadeSelectedRugs(selectedRugs);
-              window.history.pushState({ npvNavigation: true, npvStep: 'select-decor' }, '', '?step=select-decor');
-              setPremadeDecorStep('select-decor');
-            }}
+          <MarketplaceCatalog
+            category="rug"
             language={language}
-            theme={theme}
+            products={publicProducts}
+            onBack={goBackToStore}
+            onOpenProduct={openProductDetails}
+            onOpenAccount={() => setShowAccount(true)}
+            onOpenCart={openCartPage}
+            selection={{
+              products: premadeSelectedRugs,
+              onToggle: (product) =>
+                setPremadeSelectedRugs((current) =>
+                  current.some((item) => item.id === product.id)
+                    ? current.filter((item) => item.id !== product.id)
+                    : current.length < 5
+                    ? [...current, product]
+                    : current
+                ),
+              onFinish: () => {
+                if (!premadeSelectedRugs.length) return;
+                window.history.pushState({ npvNavigation: true, npvStep: 'select-decor' }, '', '?step=select-decor');
+                setPremadeDecorStep('select-decor');
+              },
+            }}
           />
         ) : premadeDecorStep === 'select-decor' ? (
           <SelectDecorSceneStep
@@ -1224,62 +1319,67 @@ export default function App() {
           </ErrorBoundary>
         )
       ) : !showSim ? (
-        <ProductSelectScreen
-          onOpenAccount={() => setShowAccount(true)}
-          onOpenCart={openCartPage}
-          category={activeCategory}
-          selection={selectionMode ? {
-            products: selectionProducts,
-            onToggle: product => setSelectionProducts(current => { const next = current.some(item => item.id === product.id) ? current.filter(item => item.id !== product.id) : current.length < 5 ? [...current, product] : current; if (window.history.state?.npvSelection) window.history.replaceState({ ...window.history.state, npvSelection: { ...window.history.state.npvSelection, ids: next.map(item => item.id) } }, ''); return next; }),
-            onFinish: () => {
-              if (selectionMode === 'decor') {
-                setPremadeSelectedRugs(selectionProducts);
-                setPremadeDecorStep('select-decor');
-                setActiveCategory('premade-decor');
-                window.history.pushState({ npvNavigation: true, npvStep: 'select-decor' }, '', '/premade-decor');
-              } else {
-                setPreselectedRugs(selectionProducts.map(item => ({ ...item, nameFa: item.nameFa || item.titleFa, nameEn: item.nameEn || item.titleEn, customTextureUrl: item.customTextureUrl || item.imageUrl })));
-                setSelectedProductId(selectionProducts[0]?.id || '');
-                setFinalTestStep('sim');
-                setActiveCategory('final-selection-test');
-                window.history.pushState({ npvNavigation: true, npvStep: 'sim' }, '', '/final-selection-test');
+        activeCategory === 'rug-expo' ? (
+          <RugExpoSelectScreen
+            onBack={goBackToStore}
+            onLaunchExpo={(expoId, width, height) => {
+              setSelectedProductId(expoId);
+              setCustomWidth(width);
+              setCustomHeight(height);
+              setSelectedExpoId(expoId);
+              window.history.pushState({ npvNavigation: true, npvSim: true, productId: expoId }, '', `${categoryPathFor('rug-expo')}?view=sim`);
+              setShowSim(true);
+            }}
+            language={language}
+            theme={theme}
+            onOpenCart={openCartPage}
+          />
+        ) : (
+          <MarketplaceCatalog
+            category={activeCategory}
+            language={language}
+            products={publicProducts}
+            onBack={() => {
+              if (selectionMode && selectionOrigin) {
+                setSelectionMode(null);
+                if (window.history.state?.npvSelection) {
+                  window.history.back();
+                } else {
+                  setShowStore(selectionOrigin.store);
+                  setStoreId(selectionOrigin.storeId);
+                  setActiveCategory(selectionOrigin.category);
+                  setActiveModalProduct(selectionOrigin.product);
+                  window.history.replaceState({ npvProductPage: true, npvOrigin: selectionOrigin }, '', productPath(selectionOrigin.product, allUserProfiles, allProducts));
+                }
+                return;
               }
-              setSelectionMode(null);
-            }
-          } : undefined}
-          onBack={() => {
-            if (selectionMode && selectionOrigin) {
-              setSelectionMode(null);
-              if (window.history.state?.npvSelection) {
-                window.history.back();
-              } else {
-                setShowStore(selectionOrigin.store);
-                setStoreId(selectionOrigin.storeId);
-                setActiveCategory(selectionOrigin.category);
-                setActiveModalProduct(selectionOrigin.product);
-                window.history.replaceState({ npvProductPage: true, npvOrigin: selectionOrigin }, '', productPath(selectionOrigin.product, allUserProfiles, allProducts));
-              }
-              return;
-            }
-            if (activeCategory === 'rug-expo') {
               goBackToStore();
-              return;
-            }
-            goBackToStore();
-          }}
-          onSelectCategory={(cat) => handleSelectCategory(cat, true)}
-          onOpenProductModal={openProductDetails}
-          onLaunchSim={(productId, width, height, expoId) => {
-            setSelectedProductId(productId);
-            setCustomWidth(width);
-            setCustomHeight(height);
-            setSelectedExpoId(expoId || '');
-            window.history.pushState({ npvNavigation: true, npvSim: true, productId }, '', `${categoryPathFor(activeCategory || 'rug')}?view=sim`);
-            setShowSim(true);
-          }}
-          language={language}
-          theme={theme}
-        />
+            }}
+            onSelectCategory={(cat) => handleSelectCategory(cat, true)}
+            onOpenProduct={openProductDetails}
+            onOpenAccount={() => setShowAccount(true)}
+            onOpenCart={openCartPage}
+            selection={selectionMode ? {
+              products: selectionProducts,
+              onToggle: product => setSelectionProducts(current => { const next = current.some(item => item.id === product.id) ? current.filter(item => item.id !== product.id) : current.length < 5 ? [...current, product] : current; if (window.history.state?.npvSelection) window.history.replaceState({ ...window.history.state, npvSelection: { ...window.history.state.npvSelection, ids: next.map(item => item.id) } }, ''); return next; }),
+              onFinish: () => {
+                if (selectionMode === 'decor') {
+                  setPremadeSelectedRugs(selectionProducts);
+                  setPremadeDecorStep('select-decor');
+                  setActiveCategory('premade-decor');
+                  window.history.pushState({ npvNavigation: true, npvStep: 'select-decor' }, '', '/premade-decor');
+                } else {
+                  setPreselectedRugs(selectionProducts.map(item => ({ ...item, nameFa: item.nameFa || item.titleFa, nameEn: item.nameEn || item.titleEn, customTextureUrl: item.customTextureUrl || item.imageUrl })));
+                  setSelectedProductId(selectionProducts[0]?.id || '');
+                  setFinalTestStep('sim');
+                  setActiveCategory('final-selection-test');
+                  window.history.pushState({ npvNavigation: true, npvStep: 'sim' }, '', '/final-selection-test');
+                }
+                setSelectionMode(null);
+              }
+            } : undefined}
+          />
+        )
       ) : (() => {
         const handleExitSim = () => {
           if (window.history.state?.npvSim) {
@@ -1306,47 +1406,17 @@ export default function App() {
         const simBaseType = resolveBaseType(activeCategory, categories);
         return (
           <ErrorBoundary section={`Viewer3D:${simBaseType}`} fallbackTitle="خطا در اجرای شبیه‌ساز سه‌بعدی" onReset={handleExitSim}>
-            {simBaseType === 'rug' ? (
-              <RugViewer
-                onBack={handleExitSim}
-                language={language}
-                setLanguage={setLanguage}
-                theme={theme}
-                setTheme={setTheme}
-                defaultWidth={customWidth}
-                defaultHeight={customHeight}
-                initialProductId={selectedProductId}
-              />
-            ) : simBaseType === 'table-rug' ? (
-              <TableRugViewer
-                onBack={handleExitSim}
-                language={language}
-                setLanguage={setLanguage}
-                theme={theme}
-                setTheme={setTheme}
-                defaultWidth={customWidth}
-                defaultHeight={customHeight}
-                initialProductId={selectedProductId}
-              />
-            ) : simBaseType === 'wall-covering' ? (
-              <WallCoveringViewer
-                onBack={handleExitSim}
-                language={language}
-                setLanguage={setLanguage}
-                theme={theme}
-                setTheme={setTheme}
-                initialProductId={selectedProductId}
-              />
-            ) : (
-              <FloorCoveringViewer
-                onBack={handleExitSim}
-                language={language}
-                setLanguage={setLanguage}
-                theme={theme}
-                setTheme={setTheme}
-                initialProductId={selectedProductId}
-              />
-            )}
+            <StudioARViewer
+              simBaseType={simBaseType}
+              onBack={handleExitSim}
+              language={language}
+              setLanguage={setLanguage}
+              theme={theme}
+              setTheme={setTheme}
+              defaultWidth={customWidth}
+              defaultHeight={customHeight}
+              initialProductId={selectedProductId}
+            />
           </ErrorBoundary>
         );
       })()}
@@ -1355,7 +1425,7 @@ export default function App() {
       {/* Product Quick-Action & Visualization Studio Modal */}
       {activeModalProduct && (
         <Suspense fallback={null}>
-          <ProductActionModal
+          <ProductDetailsPage
             isOpen={!!activeModalProduct}
             onClose={closeProductDetails}
             product={activeModalProduct} onSelectProduct={setActiveModalProduct}

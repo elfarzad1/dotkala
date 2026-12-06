@@ -6,7 +6,7 @@ import { resolveLocalSession } from './localAuth';
 import { logError, sendErrorResponse } from './logger';
 import { invalidatePublicBootstrapCache } from './bootstrapCache';
 
-const productFields = ['title_fa', 'title_en', 'description_fa', 'description_en', 'image_url', 'category', 'category_slug', 'collection_id', 'tags', 'color', 'material', 'price', 'width', 'height', 'stock_status', 'out_of_stock_at', 'renewal_deadline_at', 'has_nudity', 'discount_percent', 'discount_starts_at', 'discount_ends_at', 'discount_updated_at', 'unit_label_fa', 'unit_label_en', 'max_order_qty', 'size_variants'];
+const productFields = ['title_fa', 'title_en', 'description_fa', 'description_en', 'image_url', 'category', 'category_slug', 'collection_id', 'tags', 'color', 'material', 'price', 'width', 'height', 'ar_aspect_ratio', 'stock_status', 'out_of_stock_at', 'renewal_deadline_at', 'has_nudity', 'discount_percent', 'discount_starts_at', 'discount_ends_at', 'discount_updated_at', 'unit_label_fa', 'unit_label_en', 'max_order_qty', 'size_variants'];
 const collectionFields = ['name_fa', 'name_en', 'slug', 'description', 'sort_order', 'discount_percent', 'discount_starts_at', 'discount_ends_at', 'discount_updated_at'];
 
 const ARABIC_TO_PERSIAN_TITLE_CHARS: Record<string, string> = {
@@ -61,6 +61,7 @@ function validProduct(data: any): boolean {
   if ('stock_status' in data && !['in_stock', 'out_of_stock_renewable', 'out_of_stock_permanent'].includes(data.stock_status)) return false;
   if ('collection_id' in data && data.collection_id !== null && (typeof data.collection_id !== 'string' || data.collection_id.length > 120)) return false;
   for (const key of ['width', 'height', 'out_of_stock_at', 'renewal_deadline_at']) if (key in data && data[key] !== null && (typeof data[key] !== 'number' || !Number.isFinite(data[key]) || data[key] < 0)) return false;
+  if ('ar_aspect_ratio' in data && data.ar_aspect_ratio !== null && (typeof data.ar_aspect_ratio !== 'number' || !Number.isFinite(data.ar_aspect_ratio) || data.ar_aspect_ratio <= 0.05 || data.ar_aspect_ratio > 20)) return false;
   if ('has_nudity' in data && typeof data.has_nudity !== 'boolean') return false;
   if ('unit_label_fa' in data && data.unit_label_fa !== null && (typeof data.unit_label_fa !== 'string' || data.unit_label_fa.length > 60)) return false;
   if ('unit_label_en' in data && data.unit_label_en !== null && (typeof data.unit_label_en !== 'string' || data.unit_label_en.length > 60)) return false;
@@ -251,7 +252,9 @@ export function localCatalogRouter(pool: Pool) {
       if (!await checkCollection(client, data.collection_id, owner)) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Invalid collection owner.' }); }
       const keys = Object.keys(data);
       const serializedValues = keys.map(key => (key === 'size_variants' ? JSON.stringify(data[key] ?? []) : data[key]));
-      const result = await client.query(`INSERT INTO public.products (id, seller_id, seller_name, seller_name_en, approved, ${keys.join(', ')}) VALUES ($1,$2,$3,$4,$5,${keys.map((_, index) => `$${index + 6}`).join(', ')}) RETURNING *`, [crypto.randomUUID(), owner, profile.display_name, profile.display_name_en, actor.role === 'admin', ...serializedValues]);
+      const initialApproved = actor.role === 'admin';
+      const initialModerationStatus = initialApproved ? 'approved' : 'pending';
+      const result = await client.query(`INSERT INTO public.products (id, seller_id, seller_name, seller_name_en, approved, moderation_status, rejection_reason, ${keys.join(', ')}) VALUES ($1,$2,$3,$4,$5,$6,NULL,${keys.map((_, index) => `$${index + 7}`).join(', ')}) RETURNING *`, [crypto.randomUUID(), owner, profile.display_name, profile.display_name_en, initialApproved, initialModerationStatus, ...serializedValues]);
       await client.query('COMMIT');
       invalidatePublicBootstrapCache();
       return res.status(201).json({ product: result.rows[0] });
@@ -313,7 +316,18 @@ export function localCatalogRouter(pool: Pool) {
         if ((owner.rows[0].membership_expires_at && Number(owner.rows[0].membership_expires_at) < Date.now()) || (('category' in data || 'category_slug' in data) && !categoryAllowed(owner.rows[0], categorySlug)) || (product.approved && data.image_url && data.image_url !== product.image_url) || (data.image_url?.startsWith('/media/') && !data.image_url.startsWith(`/media/${actor.uid}/`))) { await client.query('ROLLBACK'); return sendErrorResponse(res, 403, 'Product update is not permitted.'); }
       }
       if ('collection_id' in data && !await checkCollection(client, data.collection_id, product.seller_id)) { await client.query('ROLLBACK'); return sendErrorResponse(res, 400, 'Invalid collection owner.'); }
-      if (approved !== undefined) data.approved = approved;
+      if (approved !== undefined) {
+        data.approved = approved;
+        data.moderation_status = approved ? 'approved' : 'pending';
+        if (approved) {
+          data.rejection_reason = null;
+        }
+      } else if (actor.role === 'seller' && product.moderation_status === 'rejected') {
+        // Seller saving corrections to a rejected product automatically queues it back for Admin review
+        data.approved = false;
+        data.moderation_status = 'pending';
+        data.rejection_reason = null;
+      }
       const keys = Object.keys(data);
       const serializedValues = keys.map(key => (key === 'size_variants' ? JSON.stringify(data[key] ?? []) : data[key]));
       const updated = await client.query(`UPDATE public.products SET ${keys.map((key, index) => `${key} = $${index + 1}`).join(', ')} WHERE id = $${keys.length + 1} RETURNING *`, [...serializedValues, req.params.id]);
@@ -327,6 +341,56 @@ export function localCatalogRouter(pool: Pool) {
     }
     finally { client.release(); }
   });
+
+  // Admin: Reject a product with mandatory reason (notifies seller for revisions instead of deleting)
+  router.post('/products/:id/reject', async (req, res) => {
+    const actor = res.locals.actor;
+    if (actor.role !== 'admin') return sendErrorResponse(res, 403, 'فقط مدیر کل مجاز به رد محصول است.');
+    const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (rawReason.length < 4 || rawReason.length > 1000) {
+      return sendErrorResponse(res, 400, 'لطفاً دلیل رد محصول را وارد کنید (بین ۴ تا ۱۰۰۰ کاراکتر).');
+    }
+    try {
+      const updated = await pool.query(
+        `UPDATE public.products
+         SET approved = false,
+             moderation_status = 'rejected',
+             rejection_reason = $1
+         WHERE id = $2
+         RETURNING *`,
+        [rawReason, req.params.id]
+      );
+      if (!updated.rowCount) return sendErrorResponse(res, 404, 'محصول یافت نشد.');
+      invalidatePublicBootstrapCache();
+      return res.json({ product: updated.rows[0] });
+    } catch (err) {
+      logError({ category: 'catalog', action: 'REJECT_PRODUCT_FAILED', message: 'Failed to reject product', statusCode: 503, meta: { productId: req.params.id } }, err, req);
+      return sendErrorResponse(res, 503, 'ثبت رد محصول ناموفق بود.');
+    }
+  });
+
+  // Seller/Admin: Resubmit a rejected product to the pending moderation queue
+  router.post('/products/:id/resubmit', async (req, res) => {
+    const actor = res.locals.actor;
+    try {
+      const updated = await pool.query(
+        `UPDATE public.products
+         SET approved = false,
+             moderation_status = 'pending',
+             rejection_reason = NULL
+         WHERE id = $1 AND ($2 = 'admin' OR seller_id = $3)
+         RETURNING *`,
+        [req.params.id, actor.role, actor.uid]
+      );
+      if (!updated.rowCount) return sendErrorResponse(res, 404, 'محصول یافت نشد یا مجوز دسترسی ندارید.');
+      invalidatePublicBootstrapCache();
+      return res.json({ product: updated.rows[0] });
+    } catch (err) {
+      logError({ category: 'catalog', action: 'RESUBMIT_PRODUCT_FAILED', message: 'Failed to resubmit product', statusCode: 503, meta: { productId: req.params.id } }, err, req);
+      return sendErrorResponse(res, 503, 'ارسال مجدد محصول ناموفق بود.');
+    }
+  });
+
   router.delete('/products/:id', async (req, res) => {
     try {
       const result = await pool.query("DELETE FROM public.products WHERE id = $1 AND ($2 = 'admin' OR seller_id = $3) RETURNING id", [req.params.id, res.locals.actor.role, res.locals.actor.uid]);

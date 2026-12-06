@@ -319,15 +319,21 @@ export default function CartPage({
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [deliverySlot, setDeliverySlot] = useState('morning');
+  const lastCartUidRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (user?.displayName && !recipientName) {
-      setRecipientName(user.displayName);
+    const currentUid = user?.uid ?? null;
+    if (lastCartUidRef.current === currentUid) return;
+    lastCartUidRef.current = currentUid;
+    setRecipientName(user?.displayName || '');
+    setRecipientPhone(user?.phoneNumber || '');
+    if (!currentUid) {
+      setAddress('');
+      setPostalCode('');
+      setLatitude(null);
+      setLongitude(null);
     }
-    if (user?.phoneNumber && !recipientPhone) {
-      setRecipientPhone(user.phoneNumber);
-    }
-  }, [user?.displayName, user?.phoneNumber, recipientName, recipientPhone]);
+  }, [user?.uid, user?.displayName, user?.phoneNumber]);
 
   // Fetch buyer saved addresses when signed in
   useEffect(() => {

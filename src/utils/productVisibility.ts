@@ -58,6 +58,7 @@ export function isProductPubliclyVisible(
   now = Date.now()
 ): boolean {
   if (!product) return false;
+  if (product.moderationStatus === 'rejected') return false;
   if (product.approved === false) return false;
   if (suspendedSellerIds && product.sellerId && suspendedSellerIds.has(product.sellerId)) {
     return false;

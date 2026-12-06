@@ -11,7 +11,7 @@ import { MaterialSelectorDrawer } from './arcamera/MaterialSelectorDrawer';
 import { TilePatternControls } from './arcamera/TilePatternControls';
 import { ARStageViewer } from './arcamera/ARStageViewer';
 import { ProductARCategory } from './arcamera/AndroidAREngine';
-import { useAuth } from '../contexts/AuthContext';
+import { useOptionalAuth } from '../contexts/AuthContext';
 import { uploadImageToStorage, MAX_UPLOAD_FILE_SIZE_BYTES } from '../utils/storageUploader';
 import { createSlug } from '../utils/seo';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
@@ -84,12 +84,7 @@ export default function ARCamera({
   defaultHeight,
   initialProductId
 }: ARCameraProps) {
-  let authContext: any = null;
-  try {
-    authContext = useAuth();
-  } catch (err) {
-    // Auth context wrapper boundary
-  }
+  const authContext = useOptionalAuth();
 
   const isPreviewMode = authContext ? authContext.isPreviewMode : true;
   void isPreviewMode;
@@ -564,6 +559,10 @@ export default function ARCamera({
     const canvas = generatorCanvasRef.current;
     if (!canvas) return;
 
+    const effectiveArAspect =
+      (selectedMaterial as any)?.arAspectRatio ??
+      (preloadedImage?.naturalHeight ? preloadedImage.naturalWidth / preloadedImage.naturalHeight : null);
+
     const newGltfUrl = buildGltfBlobUrl(canvas, {
       selectedMaterial,
       params,
@@ -574,7 +573,8 @@ export default function ARCamera({
       heightOffset,
       slabSize,
       textureSize,
-      isRepeating
+      isRepeating,
+      arAspectRatio: effectiveArAspect,
     });
 
     setGltfUrl(newGltfUrl);
@@ -592,6 +592,10 @@ export default function ARCamera({
     let isCancelled = false;
     setIsGeneratingUsdz(true);
 
+    const effectiveArAspect =
+      (selectedMaterial as any)?.arAspectRatio ??
+      (preloadedImage?.naturalHeight ? preloadedImage.naturalWidth / preloadedImage.naturalHeight : null);
+
     const generate = async () => {
       try {
         await new Promise(resolve => setTimeout(resolve, 250));
@@ -605,7 +609,8 @@ export default function ARCamera({
           metallic,
           heightOffset,
           slabSize,
-          isRepeating
+          isRepeating,
+          arAspectRatio: effectiveArAspect,
         });
 
         if (isCancelled) {

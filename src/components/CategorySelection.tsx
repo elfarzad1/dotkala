@@ -697,7 +697,7 @@ export default function CategorySelection({
         <section aria-labelledby="studio-tools-title" className="space-y-5">
           <div className={`rounded-[28px] p-6 sm:p-9 ${isLight ? 'bg-[#e8efe6] text-[#243c30]' : 'bg-[#1c3027] text-[#f2f6ef]'}`}>
             <p className="text-xs font-bold opacity-70">{isFa ? 'استودیو نمایش' : 'VISUALIZATION STUDIO'}</p>
-            <h2 id="studio-tools-title" className="mt-3 text-2xl font-black sm:text-3xl">{isFa ? 'انتخاب را با دیدن شروع کنید' : 'See your choices come to life'}</h2>
+            <h1 id="studio-tools-title" className="mt-3 text-2xl font-black sm:text-3xl">{isFa ? 'انتخاب را با دیدن شروع کنید' : 'See your choices come to life'}</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 opacity-80">{isFa ? 'محصولات فروشگاه‌ها را در فضای خود ببینید، فرش‌ها را مقایسه کنید یا وارد نمایشگاه سه‌بعدی شوید.' : 'Preview products in your space, compare rugs, or explore a 3D exhibition.'}</p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -714,106 +714,6 @@ export default function CategorySelection({
             })}
           </div>
         </section>
-        
-        {/* LUXURY TYPOGRAPHY HERO SECTION WITH SPACIOUS WHITE-SPACE */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-          className="hidden"
-        >
-          <div className="flex flex-col items-center justify-center gap-4">
-            {brandFilter && (
-              <motion.div 
-                initial={{ scale: 0.8, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ duration: 0.5, type: 'spring' }}
-                className="h-16 sm:h-20 min-w-[72px] max-w-[220px] px-3.5 py-1.5 rounded-2xl bg-slate-900/90 border-2 border-amber-500/40 flex items-center justify-center text-3xl shadow-xl shadow-amber-500/5 mb-2 shrink-0"
-              >
-                {resolvedBrand?.companyLogo ? (
-                  resolvedBrand.companyLogo.startsWith('data:image') || resolvedBrand.companyLogo.startsWith('http') ? (
-                    <ResponsiveImage 
-                      src={resolvedBrand.companyLogo} 
-                      alt={brandFilter} 
-                      widths={[160, 320]}
-                      defaultWidth={320}
-                      sizes="220px"
-                      className="max-h-full max-w-full w-auto h-auto object-contain drop-shadow-sm" 
-                    />
-                  ) : (
-                    <span>{resolvedBrand.companyLogo}</span>
-                  )
-                ) : (
-                  <span>👑</span>
-                )}
-              </motion.div>
-            )}
-
-            <div className="flex justify-center items-center gap-3">
-              <span className="h-[1px] w-12 bg-gradient-to-r from-transparent to-amber-500/40 dark:to-white/40" />
-              <span className="text-[10px] uppercase tracking-[0.3em] text-amber-500 dark:text-white font-extrabold">
-                {brandFilter ? (
-                  isFa ? `آتلیه تخصصی ${brandFilter}` : `${brandFilter.toUpperCase()} PRIVATE ATELIER`
-                ) : (
-                  isFa ? 'آتلیه طراحی اختصاصی' : 'dotVisionX PRIVATE ATELIER'
-                )}
-              </span>
-              <span className="h-[1px] w-12 bg-gradient-to-l from-transparent to-amber-500/40 dark:to-white/40" />
-            </div>
-          </div>
-          
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light tracking-tight leading-tight select-none">
-            {brandFilter ? (
-              isFa ? (
-                <span className={`font-extrabold ${isLight ? 'bg-gradient-to-r from-slate-900 via-amber-950 to-slate-900 bg-clip-text text-transparent' : 'text-white'}`}>
-                  شبیه‌ساز محصولات لوکس برند {brandFilter}
-                </span>
-              ) : (
-                <span className={`font-serif font-light ${isLight ? 'bg-gradient-to-r from-slate-900 via-amber-950 to-slate-900 bg-clip-text text-transparent' : 'text-white'}`}>
-                  Luxury Simulator for {brandFilter}
-                </span>
-              )
-            ) : (
-              isFa ? (
-                <span className={`font-extrabold ${isLight ? 'bg-gradient-to-r from-slate-900 via-amber-950 to-slate-900 bg-clip-text text-transparent' : 'text-white'}`}>
-                  شبیه‌ساز لوکس معماری و دکوراسیون داخلی
-                </span>
-              ) : (
-                <span className={`font-serif font-light ${isLight ? 'bg-gradient-to-r from-slate-900 via-amber-950 to-slate-900 bg-clip-text text-transparent' : 'text-white'}`}>
-                  The Luxury Architectural Simulator
-                </span>
-              )
-            )}
-          </h1>
-
-          {brandFilter && resolvedBrand?.companySlogan && (
-            <p className="text-xs sm:text-sm font-black text-amber-500 dark:text-amber-400 tracking-wider bg-amber-500/5 px-4 py-1.5 rounded-full inline-block border border-amber-500/10">
-              {resolvedBrand.companySlogan}
-            </p>
-          )}
-          
-          <p className={`text-xs md:text-sm max-w-xl mx-auto leading-relaxed font-medium ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-            {brandFilter ? (
-              resolvedBrand?.companyDescription || (
-                isFa ? (
-                  `به آتلیه طراحی هوشمند برند ${brandFilter} خوش آمدید. با انتخاب کارگاه‌های زیر، محصولات برگزیده و باکیفیت ما را به صورت سه‌بعدی و در بستر واقعیت افزوده روی سطوح منزل خود جانمایی و شبیه‌سازی کنید.`
-                ) : (
-                  `Welcome to the custom design suite of ${brandFilter}. Step into any atelier below to dynamically simulate our luxury inventory in rich 3D and immersive AR.`
-                )
-              )
-            ) : (
-              isFa ? (
-                'به پلتفرم واقعیت افزوده و شبیه‌سازی سه‌بعدی همزمان dotVisionX خوش آمدید. با انتخاب هر یک از کارگاه‌های تخصصی زیر، متریال‌ها، فرش‌ها و دستاوردهای لوکس هنری را در دکوراسیون منزل خود جانمایی کنید.'
-              ) : (
-                'Welcome to the dotVisionX interactive design suite. Step into any dedicated atelier below to preview hand-woven museum rugs, textured wallpapers, and premium slab flooring in high-fidelity 3D.'
-              )
-            )}
-          </p>
-
-          <div className="pt-2 flex justify-center">
-            <div className="h-[1px] w-24 bg-gradient-to-r from-transparent via-amber-500/30 dark:via-white/30 to-transparent" />
-          </div>
-        </motion.div>
 
         {/* QUICK CATEGORY SWITCHER & STORE FILTER BAR (FRONT & CENTER) */}
         <motion.div

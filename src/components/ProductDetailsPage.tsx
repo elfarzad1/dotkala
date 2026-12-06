@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,8 +12,10 @@ import {
   Layers,
   LayoutGrid,
   MessageSquare,
+  QrCode,
   Share2,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Store,
   ChevronLeft,
@@ -20,6 +23,7 @@ import {
   Send,
   Minus,
   Plus,
+  X,
 } from 'lucide-react';
 import { Language } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,7 +44,17 @@ import {
   getEffectiveProductCategorySlug,
   resolveProductOrderingRules,
 } from '../utils/productCategories';
-import { setMobileDockAction } from '../utils/mobileBottomDock';
+import { setMobileDockAction, setStickyCartDockAction } from '../utils/mobileBottomDock';
+
+function isMobileARCapable(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = (navigator.userAgent || navigator.vendor || (window as any).opera || '').toLowerCase();
+  const isAndroidOrIOS = /android|iphone|ipad|ipod/.test(ua);
+  const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return isAndroidOrIOS || isIPadOS || (isCoarsePointer && navigator.maxTouchPoints > 0);
+}
 import {
   getEffectiveStockStatus,
   getRenewalRemainingDays,
@@ -106,11 +120,14 @@ export default function ProductDetailsPage({
   const [manualHeightM, setManualHeightM] = useState<string>('4');
   const [pattern, setPattern] = useState<'grid' | 'staggered' | 'herringbone' | 'basketweave' | 'random'>('grid');
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
-  const [isScrolledPastImage, setIsScrolledPastImage] = useState(false);
+  const [hasScrolledPastCta, setHasScrolledPastCta] = useState(false);
+  const [showDesktopQRModal, setShowDesktopQRModal] = useState(false);
+  const [copiedQrLink, setCopiedQrLink] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
-  const imageBoxRef = useRef<HTMLDivElement | null>(null);
+  const primaryCtaRef = useRef<HTMLDivElement | null>(null);
   const handleLiveARRef = useRef<() => void>(() => {});
+  const handleStickyCartRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     setActiveProduct(initialProduct);
@@ -126,7 +143,9 @@ export default function ProductDetailsPage({
     setInquirySent(false);
     setInquiryLoading(false);
     setToastMessage(null);
-    setIsScrolledPastImage(false);
+    setHasScrolledPastCta(false);
+    setShowDesktopQRModal(false);
+    setCopiedQrLink(false);
     const baseType = resolveBaseType(product?.categorySlug || product?.category, categories);
     setPlacementMode(baseType === 'wall-covering' || baseType === 'table-rug' ? 'wall' : 'floor');
     setSurfacePreset('2.5');
@@ -149,32 +168,32 @@ export default function ProductDetailsPage({
 
   useEffect(() => {
     if (!isOpen || !product) {
-      setIsScrolledPastImage(false);
+      setHasScrolledPastCta(false);
       return;
     }
 
     const containerEl = pageContainerRef.current;
-    const imgEl = imageBoxRef.current;
 
     const updateScrollState = () => {
-      if (!imgEl) {
-        setIsScrolledPastImage(false);
+      const ctaEl = primaryCtaRef.current;
+      if (!ctaEl) {
+        setHasScrolledPastCta(false);
         return;
       }
-      const rect = imgEl.getBoundingClientRect();
-      // Once user scrolls past the bottom of the product image box, yield to the highlighted in-page AR toolbar
-      setIsScrolledPastImage(rect.bottom < 72);
+      const rect = ctaEl.getBoundingClientRect();
+      // Once the main Add-to-Cart / Inquiry CTA scrolls out past the top of the viewport, activate sticky glow CTA
+      setHasScrolledPastCta(rect.bottom < 72);
     };
 
     updateScrollState();
 
     let observer: IntersectionObserver | null = null;
-    if (imgEl && typeof IntersectionObserver !== 'undefined') {
+    if (primaryCtaRef.current && typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(
         () => updateScrollState(),
         { root: containerEl, threshold: [0, 0.1, 0.5, 1] }
       );
-      observer.observe(imgEl);
+      observer.observe(primaryCtaRef.current);
     }
 
     containerEl?.addEventListener('scroll', updateScrollState, { passive: true });
@@ -188,7 +207,7 @@ export default function ProductDetailsPage({
   }, [isOpen, product?.id]);
 
   useEffect(() => {
-    if (!isOpen || !product || showSingleProductARModal || isScrolledPastImage) {
+    if (!isOpen || !product || showSingleProductARModal || showDesktopQRModal) {
       setMobileDockAction(null);
       return;
     }
@@ -197,11 +216,11 @@ export default function ProductDetailsPage({
       id: 'product-live-ar',
       label: isGeneratingAR
         ? isFa
-          ? 'در حال ساخت AR...'
-          : 'Building AR...'
+          ? 'آماده‌سازی...'
+          : 'Preparing...'
         : isFa
-        ? 'پرو زنده AR'
-        : 'Live AR',
+        ? 'نمایش در محیط'
+        : 'View in Room',
       loading: isGeneratingAR,
       disabled: isGeneratingAR,
       variant: 'ar',
@@ -211,7 +230,94 @@ export default function ProductDetailsPage({
     return () => {
       setMobileDockAction(null);
     };
-  }, [isOpen, product?.id, showSingleProductARModal, isScrolledPastImage, isGeneratingAR, isFa]);
+  }, [isOpen, product?.id, showSingleProductARModal, showDesktopQRModal, isGeneratingAR, isFa]);
+
+  const orderingRules = product
+    ? resolveProductOrderingRules(product, categories)
+    : { priceInquiryOnly: false, showLastPriceOnInquiry: false, unitLabelFa: 'عدد', unitLabelEn: 'Unit', maxOrderQty: 99 };
+  const sizeVariants: Array<{ id: string; label: string; widthCm: number; heightCm: number; price: number }> =
+    Array.isArray(product?.sizeVariants) ? product.sizeVariants : [];
+  const selectedVariant =
+    sizeVariants.length > 0
+      ? sizeVariants.find((v) => v.id === selectedVariantId) || sizeVariants[0]
+      : undefined;
+  const activePrice = selectedVariant ? selectedVariant.price : product?.price;
+  const hasPrice =
+    activePrice != null && Number.isFinite(Number(activePrice)) && Number(activePrice) > 0;
+  const stockStatus = product ? getEffectiveStockStatus(product) : 'in_stock';
+  const isOutOfStock = stockStatus !== 'in_stock';
+  const selectedVariantKey = selectedVariant?.id || '';
+  const cartLine = product
+    ? lines.find((l) => l.productId === product.id && (l.variantId || '') === selectedVariantKey)
+    : undefined;
+  const cartQty = cartLine?.quantity ?? 0;
+  const isInCart = cartQty > 0;
+  const isInquiryOnlyCta = orderingRules.priceInquiryOnly || !hasPrice;
+
+  useEffect(() => {
+    if (!isOpen || !product || !hasScrolledPastCta || showSingleProductARModal || showDesktopQRModal) {
+      setStickyCartDockAction(null);
+      return;
+    }
+
+    if (isInquiryOnlyCta) {
+      setStickyCartDockAction({
+        id: 'product-sticky-inquiry',
+        label: inquirySent
+          ? isFa
+            ? '✓ استعلام ثبت شد'
+            : '✓ Sent'
+          : inquiryLoading
+          ? isFa
+            ? 'در حال ارسال...'
+            : 'Sending...'
+          : isFa
+          ? 'استعلام قیمت'
+          : 'Inquire Price',
+        active: true,
+        disabled: inquirySent || inquiryLoading,
+        loading: inquiryLoading,
+        variant: 'inquiry',
+        onClick: () => handleStickyCartRef.current(),
+      });
+    } else {
+      setStickyCartDockAction({
+        id: 'product-sticky-cart',
+        label: isOutOfStock
+          ? isFa
+            ? 'ناموجود'
+            : 'Out of stock'
+          : isInCart
+          ? isFa
+            ? '✓ در سبد (مشاهده)'
+            : '✓ In Cart'
+          : isFa
+          ? 'افزودن به سبد'
+          : 'Add to Cart',
+        active: true,
+        inCart: isInCart,
+        disabled: isOutOfStock,
+        variant: 'cart',
+        onClick: () => handleStickyCartRef.current(),
+      });
+    }
+
+    return () => {
+      setStickyCartDockAction(null);
+    };
+  }, [
+    isOpen,
+    product?.id,
+    hasScrolledPastCta,
+    showSingleProductARModal,
+    showDesktopQRModal,
+    isInquiryOnlyCta,
+    isOutOfStock,
+    isInCart,
+    inquirySent,
+    inquiryLoading,
+    isFa,
+  ]);
 
   if (!isOpen || !product) return null;
 
@@ -236,14 +342,6 @@ export default function ProductDetailsPage({
   const rating = getProductRating(product.id);
   const image = product.customTextureUrl || product.imageUrl;
 
-  const orderingRules = resolveProductOrderingRules(product, categories);
-  const sizeVariants: Array<{ id: string; label: string; widthCm: number; heightCm: number; price: number }> =
-    Array.isArray(product.sizeVariants) ? product.sizeVariants : [];
-  const selectedVariant =
-    sizeVariants.length > 0
-      ? sizeVariants.find((v) => v.id === selectedVariantId) || sizeVariants[0]
-      : undefined;
-  const activePrice = selectedVariant ? selectedVariant.price : product.price;
   const effectiveWidthCm = selectedVariant?.widthCm ?? product.width;
   const effectiveHeightCm = selectedVariant?.heightCm ?? product.height;
   const tileWidthCm = effectiveWidthCm > 0 ? Number(effectiveWidthCm) : 60;
@@ -257,19 +355,9 @@ export default function ProductDetailsPage({
       ? Math.max(0.5, Math.min(25, Number(manualHeightM) || 4))
       : Number(surfacePreset);
 
-  const hasPrice =
-    activePrice != null && Number.isFinite(Number(activePrice)) && Number(activePrice) > 0;
   const discountInfo = resolveEffectiveDiscount({ ...product, price: activePrice }, storeCollections);
-  const stockStatus = getEffectiveStockStatus(product);
   const renewalDaysLeft = getRenewalRemainingDays(product);
   const renewableExpired = isRenewableExpired(product);
-  const isOutOfStock = stockStatus !== 'in_stock';
-  const selectedVariantKey = selectedVariant?.id || '';
-  const cartLine = lines.find(
-    (l) => l.productId === product.id && (l.variantId || '') === selectedVariantKey
-  );
-  const cartQty = cartLine?.quantity ?? 0;
-  const isInCart = cartQty > 0;
   const unitLabel = isFa ? orderingRules.unitLabelFa : orderingRules.unitLabelEn;
   const maxOrderCap = orderingRules.maxOrderQty ?? 99;
   const variantCartPayload = selectedVariant
@@ -418,6 +506,7 @@ export default function ProductDetailsPage({
         ...product,
         width: effectiveWidthCm,
         height: effectiveHeightCm,
+        arAspectRatio: product.arAspectRatio ?? null,
         title,
         imageUrl: image || '',
         placementMode,
@@ -459,7 +548,27 @@ export default function ProductDetailsPage({
     }
   };
 
-  handleLiveARRef.current = handleLiveARClick;
+  const handleARTrigger = () => {
+    if (!isMobileARCapable()) {
+      setShowDesktopQRModal(true);
+      return;
+    }
+    void handleLiveARClick();
+  };
+
+  handleLiveARRef.current = handleARTrigger;
+  handleStickyCartRef.current = () => {
+    if (isInquiryOnlyCta) {
+      void handlePriceInquiry();
+      return;
+    }
+    if (isOutOfStock) return;
+    if (isInCart) {
+      onOpenCart?.();
+      return;
+    }
+    add(product.id, orderingRules.maxOrderQty, variantCartPayload);
+  };
 
   const relatedProducts = (allProducts || [])
     .filter(
@@ -566,7 +675,6 @@ export default function ProductDetailsPage({
           {/* Left Column (Image & Compact Visualization Strip) */}
           <div>
             <div
-              ref={imageBoxRef}
               onTouchStart={event => {
                 touchStartX.current = event.touches[0].clientX;
               }}
@@ -621,24 +729,24 @@ export default function ProductDetailsPage({
             </div>
 
             {/* ============================================================== */}
-            {/* HIGHLIGHTED VISUALIZATION & AR TOOLBAR (UNDER IMAGE)           */}
+            {/* HIGHLIGHTED LIVE ROOM VIEW & STUDIO TOOLBAR (UNDER IMAGE)      */}
             {/* ============================================================== */}
             <div className="mt-5 rounded-[24px] border-2 border-[#304b3d]/30 bg-gradient-to-b from-white via-[#f7faf6] to-[#ebf2e9] p-4 sm:p-5 shadow-md">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <span className="text-xs font-black text-[#243b2f] flex items-center gap-1.5">
                   <Sparkles size={16} className="text-[#a18b67]" />
-                  <span>{isFa ? 'پرو زنده و ابزارهای سه‌بعدی AR' : 'Interactive 3D & Live AR Studio'}</span>
+                  <span>{isFa ? 'نمایش زنده در محیط واقعی منزل' : 'Live Room View & 3D Studio'}</span>
                 </span>
                 <span className="rounded-lg bg-[#304b3d] px-2.5 py-0.5 text-[10px] font-black text-white">
-                  {isFa ? 'ویژه · پرو هوشمند' : 'Featured AR'}
+                  {isFa ? 'پرو هوشمند' : 'Live View'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {/* 1. Live AR (Primary Highlight) */}
+                {/* 1. Live Room View (Primary Highlight) */}
                 <button
                   type="button"
-                  onClick={handleLiveARClick}
+                  onClick={handleARTrigger}
                   disabled={isGeneratingAR}
                   className="flex min-h-13 shrink-0 items-center gap-2.5 rounded-xl border-2 border-[#304b3d] bg-gradient-to-r from-[#243b2f] via-[#304b3d] to-[#3f5f4d] px-3.5 py-2.5 text-start text-xs font-black text-white shadow-sm hover:brightness-105 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
                 >
@@ -650,11 +758,11 @@ export default function ProductDetailsPage({
                   <div>
                     <span className="block">
                       {isGeneratingAR
-                        ? (isFa ? 'در حال ساخت AR...' : 'Generating AR...')
-                        : (isFa ? 'پرو زنده در فضای شما (AR)' : 'Live AR Camera')}
+                        ? (isFa ? 'در حال آماده‌سازی نمایش...' : 'Preparing view...')
+                        : (isFa ? 'نمایش در محیط شما' : 'View in Your Space')}
                     </span>
                     <span className="block text-[10px] font-medium text-emerald-100">
-                      {isFa ? 'واقعیت افزوده مستقیم با دوربین' : 'Instant camera preview'}
+                      {isFa ? 'مشاهده زنده محصول با دوربین گوشی' : 'Instant camera preview'}
                     </span>
                   </div>
                 </button>
@@ -767,7 +875,7 @@ export default function ProductDetailsPage({
                     </span>
                   </div>
                 </>}
-                <p className="text-xs text-[#526e5c]">{isFa ? 'این تنظیمات هنگام انتخاب «پرو زنده در فضای شما» اعمال می‌شوند.' : 'These settings apply when you start Live AR.'}</p>
+                <p className="text-xs text-[#526e5c]">{isFa ? 'این تنظیمات هنگام انتخاب «نمایش در محیط شما» اعمال می‌شوند.' : 'These settings apply when you start View in Your Space.'}</p>
               </div>}
             </div>
           </div>
@@ -920,16 +1028,17 @@ export default function ProductDetailsPage({
                     </p>
                   )}
 
-                  <button
-                    type="button"
-                    disabled={inquirySent || inquiryLoading}
-                    onClick={handlePriceInquiry}
-                    className={`mt-1 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition shadow-xs cursor-pointer ${
-                      inquirySent
-                        ? 'bg-emerald-600 text-white cursor-default'
-                        : 'bg-[#a18b67] text-white hover:bg-[#8f7956]'
-                    }`}
-                  >
+                  <div ref={primaryCtaRef}>
+                    <button
+                      type="button"
+                      disabled={inquirySent || inquiryLoading}
+                      onClick={handlePriceInquiry}
+                      className={`mt-1 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition shadow-xs cursor-pointer ${
+                        inquirySent
+                          ? 'bg-emerald-600 text-white cursor-default'
+                          : 'bg-[#a18b67] text-white hover:bg-[#8f7956]'
+                      }`}
+                    >
                     {inquiryLoading ? (
                       <span className="flex items-center gap-2">
                         <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -954,7 +1063,8 @@ export default function ProductDetailsPage({
                         <span>{isFa ? 'استعلام قیمت' : 'Inquire Price'}</span>
                       </span>
                     )}
-                  </button>
+                    </button>
+                  </div>
                 </div>
               ) : discountInfo.hasDiscount && discountInfo.originalPrice != null && discountInfo.finalPrice != null ? (
                 <div className="mt-2 space-y-1.5">
@@ -1013,7 +1123,7 @@ export default function ProductDetailsPage({
             {/* Selection Basket Action + Toggleable Add/Cancel + Unit Stepper */}
             {!orderingRules.priceInquiryOnly && (
               <div className="mt-4 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div ref={primaryCtaRef} className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={isOutOfStock}
@@ -1317,7 +1427,7 @@ export default function ProductDetailsPage({
       {/* Choice Modal (Choose more or just this) */}
       {choice && (
         <div
-          className="fixed inset-0 z-20 flex items-end justify-center bg-black/50 p-4 sm:items-center"
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 p-4 sm:items-center"
           role="dialog"
           aria-modal="true"
           aria-labelledby="choice-title"
@@ -1374,7 +1484,7 @@ export default function ProductDetailsPage({
       {/* Share Modal Dialog */}
       {showShareModal && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
         >
@@ -1448,6 +1558,96 @@ export default function ProductDetailsPage({
           </div>
         </div>
       )}
+      {/* Desktop QR Code Modal for Scanning on Smartphone AR */}
+      {showDesktopQRModal && (
+        <div
+          className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowDesktopQRModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-sm rounded-[28px] border border-[#dce4db] bg-white p-6 text-[#25332d] shadow-2xl space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setShowDesktopQRModal(false)}
+              aria-label={isFa ? 'بستن' : 'Close'}
+              className="absolute top-4 left-4 flex h-9 w-9 items-center justify-center rounded-full bg-[#f4f7f4] text-[#4c5e56] hover:bg-[#e5ede5] transition cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="text-center space-y-1.5 pt-1">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#edf3ed] border border-[#dce4db] text-[#304b3d]">
+                <QrCode size={24} />
+              </div>
+              <h3 className="text-base font-black text-[#1e2a24]">
+                {isFa ? 'اسکن کد برای نمایش زنده در محیط' : 'Scan QR to View in Your Room'}
+              </h3>
+              <p className="text-xs leading-6 text-[#64756d]">
+                {isFa
+                  ? 'برای دیدن محصول در فضای واقعی، دوربین گوشی خود را روی کد زیر بگیرید تا صفحه با قابلیت نمایش زنده روی موبایل باز شود:'
+                  : 'Scan this QR code with your smartphone camera to preview this product live in your real room:'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 rounded-2xl border border-[#e3e9e1] bg-[#f7faf6] p-2.5">
+              {image && (
+                <img
+                  src={image}
+                  alt={title}
+                  className="h-11 w-11 shrink-0 rounded-xl object-cover border border-[#dce4db]"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-black text-[#1e2a24]">{title}</p>
+                <p className="truncate text-[10px] font-medium text-[#64756d]" dir="ltr">
+                  {shareUrl}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#dce4db] bg-white p-4 shadow-inner">
+              <QRCodeSVG
+                value={shareUrl || (typeof window !== 'undefined' ? window.location.href : '')}
+                size={200}
+                level="M"
+                includeMargin
+              />
+              <span className="mt-1.5 flex items-center gap-1.5 text-[10px] font-bold text-[#52635a]">
+                <Smartphone size={13} className="text-[#304b3d]" />
+                <span>{isFa ? 'اسکن با دوربین گوشی هوشمند' : 'Scan with Smartphone Camera'}</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  navigator.clipboard.writeText(shareUrl);
+                  setCopiedQrLink(true);
+                  setTimeout(() => setCopiedQrLink(false), 2000);
+                } catch {}
+              }}
+              className="flex w-full min-h-11 items-center justify-center gap-2 rounded-xl bg-[#304b3d] px-4 text-xs font-bold text-white shadow-sm hover:bg-[#243b2f] transition active:scale-[0.98] cursor-pointer"
+            >
+              {copiedQrLink ? <Check size={15} /> : <Copy size={15} />}
+              <span>
+                {copiedQrLink
+                  ? isFa
+                    ? 'لینک صفحه کپی شد!'
+                    : 'Link Copied!'
+                  : isFa
+                  ? 'کپی لینک صفحه برای ارسال به گوشی'
+                  : 'Copy Page Link for Mobile'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Full-Screen Android / WebXR High-Resolution AR Engine Modal */}
       {showSingleProductARModal && arGlbUrl && (
         <div className="fixed inset-0 z-[999] bg-slate-950/95 backdrop-blur-xl flex flex-col p-3 md:p-6">

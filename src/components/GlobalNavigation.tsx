@@ -26,7 +26,12 @@ import { useContactMessages } from '../contexts/ContactMessagesContext';
 import { CategoryDefinition } from '../types/database';
 import { productPath, storePath } from '../utils/productPath';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
-import { subscribeMobileDockAction, type MobileDockAction } from '../utils/mobileBottomDock';
+import {
+  subscribeMobileDockAction,
+  subscribeStickyCartDockAction,
+  type MobileDockAction,
+  type StickyCartDockAction,
+} from '../utils/mobileBottomDock';
 
 const MAIN_LINKS = [
   { path: '/', label: 'صفحه نخست dotVisionX', icon: Home },
@@ -101,7 +106,7 @@ export default function GlobalNavigation() {
   const [menuTab, setMenuTab] = useState<'categories' | 'stores'>('categories');
   const [query, setQuery] = useState('');
   const [dockAction, setDockAction] = useState<MobileDockAction | null>(null);
-  const [isBarVisible, setIsBarVisible] = useState(true);
+  const [stickyCartAction, setStickyCartAction] = useState<StickyCartDockAction | null>(null);
   const [isSimActive, setIsSimActive] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -109,52 +114,7 @@ export default function GlobalNavigation() {
   });
 
   useEffect(() => subscribeMobileDockAction(setDockAction), []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const scrollPositions = new WeakMap<EventTarget, number>();
-    scrollPositions.set(window, window.scrollY || document.documentElement.scrollTop || 0);
-    scrollPositions.set(document, window.scrollY || document.documentElement.scrollTop || 0);
-
-    const handleScroll = (e: Event) => {
-      const target = e.target;
-      if (!target) return;
-      const isDocScroll = target === document || target === window;
-      if (!isDocScroll) {
-        const el = target as HTMLElement;
-        // Ignore horizontal carousels or small nested containers that do not scroll vertically
-        if (!el || typeof el.scrollTop !== 'number' || el.scrollHeight <= el.clientHeight + 24) {
-          return;
-        }
-      }
-
-      const currentTop = isDocScroll
-        ? window.scrollY || document.documentElement.scrollTop || 0
-        : (target as HTMLElement).scrollTop;
-
-      const prevTop = scrollPositions.get(target);
-      scrollPositions.set(target, currentTop);
-      if (prevTop === undefined) {
-        return;
-      }
-
-      const delta = currentTop - prevTop;
-      if (currentTop <= 36) {
-        setIsBarVisible(true);
-      } else if (delta > 6 && currentTop > 64) {
-        setIsBarVisible(false);
-      } else if (delta < -5) {
-        setIsBarVisible(true);
-      }
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
-    return () => window.removeEventListener('scroll', handleScroll, true);
-  }, []);
-
-  useEffect(() => {
-    setIsBarVisible(true);
-  }, [pathname, search]);
+  useEffect(() => subscribeStickyCartDockAction(setStickyCartAction), []);
 
   const syncLocationState = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
@@ -263,101 +223,139 @@ export default function GlobalNavigation() {
 
   return (
     <div dir="rtl">
-      {/* Mobile App Dock + Desktop Floating Rounded Pill (Smooth auto-hide on scroll down, show on scroll up) */}
+      {/* Persistent Bottom App Dock (Mobile full-width bar + Desktop floating rounded pill) */}
       <div
-        className={`fixed bottom-0 inset-x-0 border-t border-[#dce4db] bg-white/95 backdrop-blur-md shadow-[0_-8px_28px_rgba(24,38,31,0.10)] pb-[env(safe-area-inset-bottom)] transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform md:bottom-4 md:left-1/2 md:right-auto md:inset-x-auto md:-translate-x-1/2 md:w-auto md:max-w-[94vw] md:rounded-full md:border md:border-[#dce4db] md:pb-0 md:shadow-[0_14px_38px_rgba(24,38,31,0.16)] ${
-          dockAction ? 'z-[60] md:z-[45]' : 'z-[45]'
-        } ${
-          isBarVisible || menuOpen
-            ? 'translate-y-0 opacity-100'
-            : 'translate-y-[calc(100%+32px)] opacity-0 pointer-events-none'
+        className={`fixed bottom-0 inset-x-0 border-t border-[#dce4db] bg-white/95 backdrop-blur-md shadow-[0_-6px_22px_rgba(24,38,31,0.10)] pb-[env(safe-area-inset-bottom)] transition-colors md:bottom-4 md:left-1/2 md:right-auto md:inset-x-auto md:-translate-x-1/2 md:w-auto md:max-w-[95vw] md:rounded-full md:border md:border-[#dce4db] md:pb-0 md:shadow-[0_14px_38px_rgba(24,38,31,0.16)] ${
+          dockAction || stickyCartAction ? 'z-[65]' : 'z-[45]'
         }`}
       >
         <div
-          className={`mx-auto flex max-w-3xl items-center justify-center py-2 md:gap-2 md:px-3 md:py-2 ${
-            dockAction ? 'gap-1.5 px-2' : 'gap-2.5 sm:gap-3.5 px-3'
+          className={`mx-auto flex max-w-4xl items-center justify-between md:gap-2 md:px-3 md:py-2 ${
+            dockAction ? 'gap-1 px-1.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2' : 'gap-1.5 px-2 py-1.5 sm:gap-2.5 sm:px-3.5 sm:py-2'
           }`}
         >
-          {/* First Button: Menu Toggle */}
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-expanded={menuOpen}
-            aria-label="باز کردن منوی دسته‌بندی‌ها و فروشگاه‌ها"
-            className={`flex h-10 shrink-0 items-center justify-center rounded-full bg-[#304b3d] font-bold text-white shadow-sm transition hover:bg-[#243b2f] active:scale-95 cursor-pointer ${
-              dockAction ? 'gap-1 px-2.5 text-[11px] sm:px-3 sm:text-xs md:gap-1.5' : 'gap-1.5 px-3.5 text-xs'
-            }`}
-          >
-            <Menu size={15} className="shrink-0" />
-            <span className="inline whitespace-nowrap">منو</span>
-          </button>
-
-          {/* Inline Current Page / Route Indicator on tablet/desktop rounded pill */}
-          <span
-            className="hidden md:inline-flex h-10 max-w-[160px] shrink-0 items-center truncate rounded-full bg-[#f4f7f4] px-3 text-[11px] font-bold text-[#52635a] border border-[#e3e9e1]"
-            title={routeLabel}
-          >
-            <span className="truncate">{routeLabel}</span>
-          </span>
-
-          {/* Contextual Mobile AR / Camera Pill Action */}
-          {dockAction && (
+          {/* Right / Start cluster: Menu, Chat, Account & contextual Live-Room button */}
+          <div className={`flex items-center min-w-0 ${dockAction ? 'gap-1 sm:gap-1.5 md:gap-2' : 'gap-1.5 sm:gap-2'}`}>
+            {/* 1. Menu Toggle */}
             <button
               type="button"
-              onClick={dockAction.onClick}
-              disabled={dockAction.disabled || dockAction.loading}
-              className={`md:hidden flex h-10 min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-[11px] font-black text-white shadow-sm transition active:scale-95 disabled:opacity-55 cursor-pointer ${
-                dockAction.loading
-                  ? 'bg-cyan-700'
-                  : 'bg-gradient-to-r from-[#243b2f] via-[#304b3d] to-[#8a6f42] ring-1 ring-[#8a6f42]/40'
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={menuOpen}
+              aria-label="باز کردن منوی دسته‌بندی‌ها و فروشگاه‌ها"
+              className={`flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center rounded-full bg-[#304b3d] font-bold text-white shadow-sm transition hover:bg-[#243b2f] active:scale-95 cursor-pointer ${
+                dockAction
+                  ? 'gap-1 px-2 text-[10.5px] min-[400px]:px-2.5 sm:px-3 sm:text-xs'
+                  : 'gap-1 px-2.5 text-[11px] sm:gap-1.5 sm:px-3.5 sm:text-xs'
               }`}
             >
-              {dockAction.loading ? (
-                <span className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin shrink-0" />
-              ) : (
-                <Camera size={14} className="shrink-0 text-amber-200" />
-              )}
-              <span className="max-w-[92px] min-[390px]:max-w-[116px] truncate">{dockAction.label}</span>
+              <Menu size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
+              <span className="inline whitespace-nowrap">منو</span>
             </button>
-          )}
 
-          {/* Chat Button inside Bottom Dock (Mobile label always visible) */}
-          <button
-            type="button"
-            onClick={handleChatButtonClick}
-            aria-label={!user ? 'گفت‌وگوی آنلاین (نیازمند ورود)' : 'گفت‌وگوی آنلاین و پیام‌ها'}
-            className={`relative flex h-10 shrink-0 items-center justify-center rounded-full bg-[#f4f7f4] font-bold text-[#304b3d] transition hover:bg-[#e5ede5] active:scale-95 cursor-pointer ${
-              dockAction ? 'gap-1 px-2.5 text-[11px] sm:px-3 sm:text-xs md:gap-1.5' : 'gap-1.5 px-3.5 text-xs'
-            }`}
-          >
-            <MessageSquare size={15} className="shrink-0" />
-            <span className="inline whitespace-nowrap">چت</span>
-            {user && chatUnreadBadge > 0 && (
-              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white tabular-nums">
-                {chatUnreadBadge.toLocaleString('fa-IR')}
+            {/* 2. Chat Button */}
+            <button
+              type="button"
+              onClick={handleChatButtonClick}
+              aria-label={!user ? 'گفت‌وگوی آنلاین (نیازمند ورود)' : 'گفت‌وگوی آنلاین و پیام‌ها'}
+              className={`relative flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center rounded-full bg-[#f4f7f4] font-bold text-[#304b3d] transition hover:bg-[#e5ede5] active:scale-95 cursor-pointer ${
+                dockAction
+                  ? 'gap-1 px-2 text-[10.5px] min-[400px]:px-2.5 sm:px-3 sm:text-xs'
+                  : 'gap-1 px-2.5 text-[11px] sm:gap-1.5 sm:px-3.5 sm:text-xs'
+              }`}
+            >
+              <MessageSquare size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
+              <span className="inline whitespace-nowrap">چت</span>
+              {user && chatUnreadBadge > 0 && (
+                <span className="flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[9.5px] sm:text-[10px] font-black text-white tabular-nums">
+                  {chatUnreadBadge.toLocaleString('fa-IR')}
+                </span>
+              )}
+            </button>
+
+            {/* 3. Account Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (user) {
+                  window.dispatchEvent(new Event('npv-open-account'));
+                } else {
+                  openAuthModal();
+                }
+              }}
+              className={`flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center rounded-full bg-[#f4f7f4] font-bold text-[#304b3d] transition hover:bg-[#e5ede5] active:scale-95 cursor-pointer ${
+                dockAction
+                  ? 'gap-1 px-2 text-[10.5px] min-[400px]:px-2.5 sm:px-3 sm:text-xs'
+                  : 'gap-1 px-2.5 text-[11px] sm:gap-1.5 sm:px-3.5 sm:text-xs'
+              }`}
+            >
+              <UserRound size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
+              <span className="inline whitespace-nowrap">
+                {user ? 'پنل من' : 'ورود'}
+              </span>
+            </button>
+
+            {/* 4. Contextual Product Live Room View Button (Visible on BOTH Mobile & Desktop inside Bottom Dock) */}
+            {dockAction && (
+              <button
+                type="button"
+                onClick={dockAction.onClick}
+                disabled={dockAction.disabled || dockAction.loading}
+                className={`flex h-8 sm:h-9 md:h-10 shrink-0 items-center gap-1 rounded-full px-2 min-[400px]:px-2.5 sm:px-3.5 text-[10.5px] sm:text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-55 cursor-pointer ${
+                  dockAction.loading
+                    ? 'bg-cyan-700'
+                    : 'bg-gradient-to-r from-[#243b2f] via-[#304b3d] to-[#8a6f42] ring-1 ring-[#8a6f42]/40 hover:brightness-110'
+                }`}
+              >
+                {dockAction.loading ? (
+                  <span className="h-3 w-3 sm:h-3.5 sm:w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin shrink-0" />
+                ) : (
+                  <Camera size={13} className="shrink-0 text-amber-200 sm:w-[14px] sm:h-[14px]" />
+                )}
+                {dockAction.id === 'product-live-ar' && !dockAction.loading ? (
+                  <>
+                    <span className="min-[410px]:hidden whitespace-nowrap">نمایش زنده</span>
+                    <span className="hidden min-[410px]:inline whitespace-nowrap">{dockAction.label}</span>
+                  </>
+                ) : (
+                  <span className="whitespace-nowrap">{dockAction.label}</span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* 5. Far-Left Slot (منتها الیه سمت چپ در RTL): Active Page Indicator -> Transforms into Glowy Add-to-Cart CTA on Product Scroll */}
+          <div className="flex shrink-0 items-center ms-1 sm:ms-2">
+            {stickyCartAction?.active ? (
+              <button
+                type="button"
+                onClick={stickyCartAction.onClick}
+                disabled={stickyCartAction.disabled || stickyCartAction.loading}
+                className={`flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-4 text-[10.5px] sm:text-xs font-black text-white transition-all duration-300 active:scale-95 cursor-pointer ${
+                  stickyCartAction.disabled
+                    ? 'bg-slate-400 cursor-not-allowed opacity-80'
+                    : stickyCartAction.inCart
+                    ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 ring-2 ring-emerald-300/70 npv-glow-cta'
+                    : stickyCartAction.variant === 'inquiry'
+                    ? 'bg-gradient-to-r from-amber-500 via-[#a18b67] to-amber-600 ring-2 ring-amber-300/70 npv-glow-cta'
+                    : 'bg-gradient-to-r from-emerald-500 via-[#10b981] to-teal-600 ring-2 ring-emerald-200/80 npv-glow-cta hover:brightness-110'
+                }`}
+              >
+                <ShoppingBag size={13} className="shrink-0 sm:w-[14px] sm:h-[14px]" />
+                <span className="whitespace-nowrap">{stickyCartAction.label}</span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex h-8 sm:h-9 md:h-10 shrink-0 items-center rounded-full bg-[#f4f7f4] px-2 min-[400px]:px-2.5 sm:px-3.5 text-[10px] sm:text-[11px] font-bold text-[#52635a] border border-[#e3e9e1] transition-all duration-300 ${
+                  dockAction
+                    ? 'max-w-[96px] min-[400px]:max-w-[120px] md:max-w-[175px]'
+                    : 'max-w-[120px] min-[400px]:max-w-[145px] sm:max-w-[175px]'
+                }`}
+                title={routeLabel}
+              >
+                <span className="truncate">{routeLabel}</span>
               </span>
             )}
-          </button>
-
-          {/* Account Button (پنل من / ورود label ALWAYS visible & prioritized) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (user) {
-                window.dispatchEvent(new Event('npv-open-account'));
-              } else {
-                openAuthModal();
-              }
-            }}
-            className={`flex h-10 shrink-0 items-center justify-center rounded-full bg-[#f4f7f4] font-bold text-[#304b3d] transition hover:bg-[#e5ede5] active:scale-95 cursor-pointer ${
-              dockAction ? 'gap-1 px-2.5 text-[11px] sm:px-3 sm:text-xs md:gap-1.5' : 'gap-1.5 px-3.5 text-xs'
-            }`}
-          >
-            <UserRound size={15} className="shrink-0" />
-            <span className="inline whitespace-nowrap">
-              {user ? 'پنل من' : 'ورود'}
-            </span>
-          </button>
+          </div>
         </div>
       </div>
 

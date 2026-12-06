@@ -136,6 +136,8 @@ interface AuthContextType {
   toggleFavorite: (productId: string) => Promise<void>;
   addProduct: (product: Omit<ProductItem, 'id' | 'createdAt'> & { sellerId?: string; sellerName?: string; sellerNameEn?: string }) => Promise<void>;
   approveProduct: (productId: string) => Promise<void>;
+  rejectProduct: (productId: string, reason: string) => Promise<void>;
+  resubmitProduct: (productId: string) => Promise<void>;
   deleteProduct: (productId: string) => Promise<void>;
   updateProduct: (productId: string, updates: Partial<ProductItem>) => Promise<void>;
   trackInteraction: (productId: string, action: 'click' | 'favorite' | 'simulate') => Promise<void>;
@@ -355,6 +357,16 @@ const mapDbToProductItem = (data: any): ProductItem => {
     material: data.material,
     createdAt: Number(data.created_at || Date.now()),
     approved: data.approved,
+    moderationStatus:
+      data.moderation_status === 'rejected'
+        ? 'rejected'
+        : data.moderation_status === 'pending'
+        ? 'pending'
+        : data.approved === false
+        ? 'pending'
+        : 'approved',
+    rejectionReason: data.rejection_reason ?? null,
+    arAspectRatio: data.ar_aspect_ratio != null && Number.isFinite(Number(data.ar_aspect_ratio)) ? Number(data.ar_aspect_ratio) : null,
     hasNudity: data.has_nudity,
     width: data.width ? Number(data.width) : undefined,
     height: data.height ? Number(data.height) : undefined,
@@ -404,6 +416,13 @@ const mapProductItemToDb = (product: Partial<ProductItem>): any => {
   if (product.material !== undefined) data.material = product.material;
   if (product.createdAt !== undefined) data.created_at = product.createdAt;
   if (product.approved !== undefined) data.approved = product.approved;
+  if (product.moderationStatus !== undefined) data.moderation_status = product.moderationStatus;
+  if (Object.prototype.hasOwnProperty.call(product, 'rejectionReason')) {
+    data.rejection_reason = product.rejectionReason ?? null;
+  }
+  if (Object.prototype.hasOwnProperty.call(product, 'arAspectRatio')) {
+    data.ar_aspect_ratio = product.arAspectRatio ?? null;
+  }
   if (product.price !== undefined) data.price = product.price;
   if (product.hasNudity !== undefined) data.has_nudity = product.hasNudity;
   if (product.width !== undefined) data.width = product.width;
@@ -2438,13 +2457,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  // APPROVE PENDING PRODUCT
+  // APPROVE PENDING OR REJECTED PRODUCT
   const approveProduct = async (productId: string) => {
+    let synced: ProductItem | null = null;
     if (localAuthMode) {
-      await localCatalogRequest(`products/${encodeURIComponent(productId)}`, 'PUT', { approved: true });
+      const res = await localCatalogRequest(`products/${encodeURIComponent(productId)}`, 'PUT', {
+        approved: true,
+        moderation_status: 'approved',
+        rejection_reason: null,
+      });
+      if (res?.product) synced = mapDbToProductItem(res.product);
     }
     const targetProd = rawProducts.find(p => p.id === productId);
-    const updated = rawProducts.map(p => p.id === productId ? { ...p, approved: true } : p);
+    const updated = rawProducts.map(p =>
+      p.id === productId
+        ? (synced || { ...p, approved: true, moderationStatus: 'approved' as const, rejectionReason: null })
+        : p
+    );
     setRawProducts(updated);
     if (!localAuthMode) {
       safeLocalStorageSet('npv_demo_products', JSON.stringify(updated));
@@ -2453,6 +2482,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       category: 'admin',
       action: 'PRODUCT_APPROVED',
       message: `تایید و انتشار محصول «${targetProd?.titleFa || productId}»`,
+      actorId: user?.uid,
+      actorName: user?.displayName,
+      actorRole: user?.role,
+      targetId: productId,
+      targetType: 'product',
+    });
+  };
+
+  // REJECT PRODUCT WITH REASON (Admin)
+  const rejectProduct = async (productId: string, reason: string) => {
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 4) {
+      throw new Error('دلیل رد محصول باید حداقل ۴ کاراکتر باشد.');
+    }
+    let synced: ProductItem | null = null;
+    if (localAuthMode) {
+      const res = await localCatalogRequest(`products/${encodeURIComponent(productId)}/reject`, 'POST', {
+        reason: cleanReason,
+      });
+      if (res?.product) synced = mapDbToProductItem(res.product);
+    }
+    const targetProd = rawProducts.find(p => p.id === productId);
+    const updated = rawProducts.map(p =>
+      p.id === productId
+        ? (synced || {
+            ...p,
+            approved: false,
+            moderationStatus: 'rejected' as const,
+            rejectionReason: cleanReason,
+          })
+        : p
+    );
+    setRawProducts(updated);
+    if (!localAuthMode) {
+      safeLocalStorageSet('npv_demo_products', JSON.stringify(updated));
+    }
+    logServerEvent({
+      level: 'warn',
+      category: 'admin',
+      action: 'PRODUCT_REJECTED',
+      message: `رد محصول «${targetProd?.titleFa || productId}» با دلیل: ${cleanReason}`,
+      actorId: user?.uid,
+      actorName: user?.displayName,
+      actorRole: user?.role,
+      targetId: productId,
+      targetType: 'product',
+    });
+  };
+
+  // RESUBMIT REJECTED PRODUCT FOR REVIEW (Seller / Admin)
+  const resubmitProduct = async (productId: string) => {
+    let synced: ProductItem | null = null;
+    if (localAuthMode) {
+      const res = await localCatalogRequest(`products/${encodeURIComponent(productId)}/resubmit`, 'POST', {});
+      if (res?.product) synced = mapDbToProductItem(res.product);
+    }
+    const targetProd = rawProducts.find(p => p.id === productId);
+    const updated = rawProducts.map(p =>
+      p.id === productId
+        ? (synced || {
+            ...p,
+            approved: false,
+            moderationStatus: 'pending' as const,
+            rejectionReason: null,
+          })
+        : p
+    );
+    setRawProducts(updated);
+    if (!localAuthMode) {
+      safeLocalStorageSet('npv_demo_products', JSON.stringify(updated));
+    }
+    logServerEvent({
+      category: 'catalog',
+      action: 'PRODUCT_RESUBMITTED',
+      message: `ارسال مجدد محصول «${targetProd?.titleFa || productId}» برای بررسی مجدد`,
       actorId: user?.uid,
       actorName: user?.displayName,
       actorRole: user?.role,
@@ -2654,7 +2758,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       deleteImageFromStorage(existingProduct.imageUrl).catch(() => {});
     }
 
-    const updated = rawProducts.map(p => (p.pId === productId || p.id === productId ? (syncedProduct || { ...p, ...finalUpdates }) : p));
+    const sellerResubmittedFallback =
+      user?.role === 'seller' && existingProduct?.moderationStatus === 'rejected'
+        ? { approved: false, moderationStatus: 'pending' as const, rejectionReason: null }
+        : {};
+    const updated = rawProducts.map(p =>
+      p.pId === productId || p.id === productId
+        ? (syncedProduct || { ...p, ...finalUpdates, ...sellerResubmittedFallback })
+        : p
+    );
     setRawProducts(updated);
     if (!localAuthMode) {
       safeLocalStorageSet('npv_demo_products', JSON.stringify(updated));
@@ -2970,6 +3082,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleFavorite,
       addProduct,
       approveProduct,
+      rejectProduct,
+      resubmitProduct,
       deleteProduct,
       updateProduct,
       trackInteraction,
@@ -2997,3 +3111,8 @@ export const useAuth = () => {
   }
   return context;
 };
+
+export const useOptionalAuth = () => {
+  return useContext(AuthContext);
+};
+

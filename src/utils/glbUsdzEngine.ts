@@ -20,6 +20,7 @@ export interface GltfEngineOptions {
   slabSize: number;
   textureSize: number;
   isRepeating: boolean;
+  arAspectRatio?: number | null;
 }
 
 export interface UsdzEngineOptions {
@@ -31,6 +32,7 @@ export interface UsdzEngineOptions {
   heightOffset: number;
   slabSize: number;
   isRepeating: boolean;
+  arAspectRatio?: number | null;
 }
 
 /**
@@ -50,7 +52,8 @@ export function buildGltfBlobUrl(
     heightOffset,
     slabSize,
     textureSize,
-    isRepeating
+    isRepeating,
+    arAspectRatio
   } = options;
 
   const safeTexSize = Math.min(2048, Math.max(256, Number.isFinite(textureSize) ? Math.round(textureSize) : 1024));
@@ -67,8 +70,13 @@ export function buildGltfBlobUrl(
   let halfWidth: number;
   let halfHeight: number;
   if (!isRepeating) {
-    halfWidth = (params.width / 100) / 2;
-    halfHeight = (params.height / 100) / 2;
+    const wM = params.width / 100;
+    const hM =
+      arAspectRatio && Number.isFinite(arAspectRatio) && arAspectRatio > 0
+        ? wM / arAspectRatio
+        : params.height / 100;
+    halfWidth = wM / 2;
+    halfHeight = hM / 2;
   } else {
     halfWidth = slabSize / 2;
     halfHeight = slabSize / 2;
@@ -173,7 +181,8 @@ export async function buildUsdzBlobUrl(options: UsdzEngineOptions): Promise<stri
     metallic,
     heightOffset,
     slabSize,
-    isRepeating
+    isRepeating,
+    arAspectRatio
   } = options;
 
   const scene = new THREE.Scene();
@@ -201,7 +210,10 @@ export async function buildUsdzBlobUrl(options: UsdzEngineOptions): Promise<stri
   let heightM: number;
   if (!isRepeating) {
     widthM = params.width / 100;
-    heightM = params.height / 100;
+    heightM =
+      arAspectRatio && Number.isFinite(arAspectRatio) && arAspectRatio > 0
+        ? widthM / arAspectRatio
+        : params.height / 100;
   } else {
     widthM = slabSize;
     heightM = slabSize;

@@ -149,6 +149,7 @@ export default function AdminPanel({
     updateHeroSlide,
     deleteHeroSlide,
     approveProduct,
+    rejectProduct,
     deleteProduct,
     addProduct,
     updateProduct,
@@ -203,6 +204,17 @@ export default function AdminPanel({
   const [adminEditingProduct, setAdminEditingProduct] = useState<ProductItem | null>(null);
   const [adminDeletingProductConfirm, setAdminDeletingProductConfirm] = useState<ProductItem | null>(null);
   const [isAdminDeletingProduct, setIsAdminDeletingProduct] = useState(false);
+  const [moderationQueueView, setModerationQueueView] = useState<'pending' | 'rejected'>('pending');
+  const [rejectTargetProduct, setRejectTargetProduct] = useState<ProductItem | null>(null);
+  const [rejectReasonDraft, setRejectReasonDraft] = useState('');
+  const [rejectSaving, setRejectSaving] = useState(false);
+
+  // Visitor analytics states
+  const [visitorDays, setVisitorDays] = useState<1 | 7 | 30 | 90>(7);
+  const [visitorAnalytics, setVisitorAnalytics] = useState<any | null>(null);
+  const [visitorLoading, setVisitorLoading] = useState(false);
+  const [visitorError, setVisitorError] = useState<string | null>(null);
+  const [visitorPageFilter, setVisitorPageFilter] = useState<string>('all');
 
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'visitor' | 'seller' | 'suspended'>('all');
@@ -356,6 +368,32 @@ export default function AdminPanel({
       setAdminCategory(categories[0].slug as ProductType);
     }
   }, [categories, adminCategory]);
+
+  const loadVisitorAnalytics = async (days: 1 | 7 | 30 | 90 = visitorDays) => {
+    setVisitorLoading(true);
+    setVisitorError(null);
+    try {
+      const res = await fetch(`/api/admin/visitor-analytics?days=${days}`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.error || 'خطا در دریافت آمار بازدیدکنندگان');
+      }
+      const data = await res.json();
+      setVisitorAnalytics(data);
+    } catch (err: any) {
+      setVisitorError(err?.message || (isFa ? 'خطا در دریافت آمار بازدیدکنندگان' : 'Failed to load visitor analytics'));
+    } finally {
+      setVisitorLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSection === 'catalog' && catalogSubTab === 'analytics') {
+      void loadVisitorAnalytics(visitorDays);
+    }
+  }, [activeSection, catalogSubTab, visitorDays]);
 
   const adminMaterials = getMaterialsForCategory(adminCategory, categories);
   const activeAdminMaterial = adminMaterials.some((m) => m.value === adminMaterial)
@@ -1068,7 +1106,10 @@ export default function AdminPanel({
     .filter((u) => u.role === 'seller')
     .sort((a, b) => (a.storeSortOrder ?? 1000) - (b.storeSortOrder ?? 1000));
   const customersList = usersList.filter((u) => u.role === 'visitor');
-  const pendingProducts = products.filter((p) => p.approved === false);
+  const pendingProducts = products.filter(
+    (p) => p.approved === false && p.moderationStatus !== 'rejected'
+  );
+  const rejectedProducts = products.filter((p) => p.moderationStatus === 'rejected');
 
   const outOfStockProducts = products
     .filter((p) => getEffectiveStockStatus(p) !== 'in_stock')
@@ -2796,30 +2837,149 @@ export default function AdminPanel({
           {/* SUB-TAB 2A: MODERATION QUEUE */}
           {catalogSubTab === 'moderation' && (
             <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#eceee9]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
                 <div>
                   <h3 className="text-sm font-black text-[#25332d]">
-                    {isFa ? 'صف بررسی و تایید محصولات جدید فروشندگان' : 'Pending Product Moderation Queue'}
+                    {isFa ? 'صف بررسی، تایید و رد محصولات فروشندگان' : 'Seller Product Moderation Queue'}
                   </h3>
                   <p className="text-xs text-[#64756d] mt-0.5">
                     {isFa
-                      ? 'محصولات ثبت‌شده توسط فروشندگان پس از تایید شما در گالری عمومی نمایش داده می‌شوند.'
-                      : 'Approve or reject seller uploads before public listing.'}
+                      ? 'محصولات ثبت‌شده توسط فروشندگان پس از تایید شما منتشر می‌شوند؛ در صورت رد با دلیل، فروشنده علت را دیده و اصلاح می‌کند.'
+                      : 'Approve or reject seller uploads with a clear reason so sellers can fix and resubmit.'}
                   </p>
                 </div>
-                <span className="text-xs font-bold text-[#304b3d] tabular-nums">
-                  {isFa ? `${pendingProducts.length} مورد در صف` : `${pendingProducts.length} pending`}
-                </span>
+                <div className="flex items-center gap-1.5 rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setModerationQueueView('pending')}
+                    className={`min-h-8 px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                      moderationQueueView === 'pending'
+                        ? 'bg-[#304b3d] text-white'
+                        : 'text-[#4c5e56] hover:text-[#25332d]'
+                    }`}
+                  >
+                    {isFa ? `در انتظار تایید (${pendingProducts.length})` : `Pending (${pendingProducts.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModerationQueueView('rejected')}
+                    className={`min-h-8 px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                      moderationQueueView === 'rejected'
+                        ? 'bg-rose-700 text-white'
+                        : 'text-[#4c5e56] hover:text-[#25332d]'
+                    }`}
+                  >
+                    {isFa ? `رد شده‌ها (${rejectedProducts.length})` : `Rejected (${rejectedProducts.length})`}
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-3">
-                {pendingProducts.length > 0 ? (
-                  pendingProducts.map((prod) => (
+                {moderationQueueView === 'pending' ? (
+                  pendingProducts.length > 0 ? (
+                    pendingProducts.map((prod) => (
+                      <div
+                        key={prod.id}
+                        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                          prod.hasNudity ? 'border-rose-300 bg-rose-50/50' : 'border-[#dce4db] bg-[#fbfbf9]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-[#f7f6f2] border border-[#dce4db] flex items-center justify-center">
+                            {prod.imageUrl ? (
+                              <img src={prod.imageUrl} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <ImageIcon className="w-6 h-6 text-[#84958c]" />
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <div className="text-xs font-bold text-[#25332d] flex flex-wrap items-center gap-2">
+                              <span>{isFa ? prod.titleFa : prod.titleEn}</span>
+                              {prod.hasNudity && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700">
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  <span>{isFa ? 'هشدار محتوای تصویر' : 'Content Flag'}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#64756d]">
+                              {prod.category} · {prod.material} · {isFa ? 'فروشگاه:' : 'Store:'} {prod.sellerName}
+                              {prod.width && prod.height ? ` · ${prod.width}×${prod.height}cm` : ''}
+                            </div>
+                            {prod.tags?.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 text-[11px] text-[#526e5c]">
+                                {prod.tags.map((t) => (
+                                  <span key={t}>#{t}</span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => (onOpenProduct ? onOpenProduct(prod) : onLaunch(prod.category, prod.id))}
+                            className="min-h-9 p-2 rounded-xl border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#304b3d] cursor-pointer"
+                            title={isFa ? 'مشاهده صفحه محصول' : 'View Product Details'}
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAdminEditingProduct(prod)}
+                            className="min-h-9 p-2 rounded-xl border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#304b3d] cursor-pointer"
+                            title={isFa ? 'ویرایش مشخصات' : 'Edit Product'}
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectTargetProduct(prod);
+                              setRejectReasonDraft('');
+                            }}
+                            className="min-h-9 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                            <span>{isFa ? 'رد با دلیل' : 'Reject with Reason'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAdminDeletingProductConfirm(prod)}
+                            className="min-h-9 p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            title={isFa ? 'حذف دائم' : 'Delete Permanently'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await approveProduct(prod.id);
+                                triggerFeedback(isFa ? 'محصول تایید و منتشر شد.' : 'Product approved and published.');
+                              } catch (err: any) {
+                                triggerFeedback(err.message || 'Error approving product', true);
+                              }
+                            }}
+                            className="min-h-9 px-4 py-1.5 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>{isFa ? 'تایید انتشار' : 'Approve'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="py-12 text-center text-xs text-[#64756d] border border-dashed border-[#dce4db] rounded-2xl">
+                      {isFa ? 'در حال حاضر هیچ کالایی در صف انتظار تایید نیست.' : 'No pending products in the moderation queue.'}
+                    </div>
+                  )
+                ) : rejectedProducts.length > 0 ? (
+                  rejectedProducts.map((prod) => (
                     <div
                       key={prod.id}
-                      className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                        prod.hasNudity ? 'border-rose-300 bg-rose-50/50' : 'border-[#dce4db] bg-[#fbfbf9]'
-                      }`}
+                      className="p-4 rounded-2xl border border-rose-200 bg-rose-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                     >
                       <div className="flex items-start gap-3">
                         <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-[#f7f6f2] border border-[#dce4db] flex items-center justify-center">
@@ -2832,42 +2992,46 @@ export default function AdminPanel({
                         <div className="space-y-1">
                           <div className="text-xs font-bold text-[#25332d] flex flex-wrap items-center gap-2">
                             <span>{isFa ? prod.titleFa : prod.titleEn}</span>
-                            {prod.hasNudity && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700">
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                                <span>{isFa ? 'هشدار محتوای تصویر' : 'Content Flag'}</span>
-                              </span>
-                            )}
+                            <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-black">
+                              {isFa ? 'رد شده' : 'Rejected'}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#64756d]">
                             {prod.category} · {prod.material} · {isFa ? 'فروشگاه:' : 'Store:'} {prod.sellerName}
                           </div>
-                          {prod.tags?.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 text-[11px] text-[#526e5c]">
-                              {prod.tags.map((t) => (
-                                <span key={t}>#{t}</span>
-                              ))}
-                            </div>
-                          )}
+                          <div className="text-[11px] text-rose-800 bg-white/80 border border-rose-200 rounded-lg px-2.5 py-1.5 mt-1">
+                            <span className="font-bold">{isFa ? 'دلیل ثبت‌شده:' : 'Reason:'} </span>
+                            <span>{prod.rejectionReason || (isFa ? 'ثبت نشده' : 'Not specified')}</span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto shrink-0">
                         <button
                           type="button"
-                          onClick={() => (onOpenProduct ? onOpenProduct(prod) : onLaunch(prod.category, prod.id))}
+                          onClick={() => setAdminEditingProduct(prod)}
                           className="min-h-9 p-2 rounded-xl border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#304b3d] cursor-pointer"
-                          title={isFa ? 'مشاهده صفحه محصول' : 'View Product Details'}
+                          title={isFa ? 'ویرایش' : 'Edit'}
                         >
-                          <Eye className="w-4 h-4" />
+                          <Edit className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectTargetProduct(prod);
+                            setRejectReasonDraft(prod.rejectionReason || '');
+                          }}
+                          className="min-h-9 px-3 py-1.5 rounded-xl border border-amber-300 bg-white text-amber-800 hover:bg-amber-50 text-xs font-bold cursor-pointer"
+                        >
+                          {isFa ? 'ویرایش دلیل رد' : 'Edit Reason'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setAdminDeletingProductConfirm(prod)}
-                          className="min-h-9 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-9 p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          title={isFa ? 'حذف دائم' : 'Delete Permanently'}
                         >
                           <Trash2 className="w-4 h-4" />
-                          <span>{isFa ? 'رد و حذف' : 'Reject'}</span>
                         </button>
                         <button
                           type="button"
@@ -2882,14 +3046,14 @@ export default function AdminPanel({
                           className="min-h-9 px-4 py-1.5 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                         >
                           <Check className="w-4 h-4" />
-                          <span>{isFa ? 'تایید انتشار' : 'Approve'}</span>
+                          <span>{isFa ? 'تایید و انتشار' : 'Approve'}</span>
                         </button>
                       </div>
                     </div>
                   ))
                 ) : (
                   <div className="py-12 text-center text-xs text-[#64756d] border border-dashed border-[#dce4db] rounded-2xl">
-                    {isFa ? 'در حال حاضر هیچ کالایی در صف انتظار تایید نیست.' : 'No pending products in the moderation queue.'}
+                    {isFa ? 'هیچ محصول رد شده‌ای وجود ندارد.' : 'No rejected products.'}
                   </div>
                 )}
               </div>
@@ -2935,6 +3099,15 @@ export default function AdminPanel({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-[#25332d] flex flex-wrap items-center gap-2">
                           <span className="truncate">{isFa ? prod.titleFa : prod.titleEn}</span>
+                          {prod.moderationStatus === 'rejected' ? (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-black">
+                              {isFa ? 'رد شده' : 'Rejected'}
+                            </span>
+                          ) : prod.approved === false ? (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black">
+                              {isFa ? 'در انتظار' : 'Pending'}
+                            </span>
+                          ) : null}
                           {prod.imageUrl && (prod.imageUrl.startsWith('data:') || prod.imageUrl.length > 500) && (
                             <span className="text-[10px] font-mono font-bold text-rose-700">· Base64</span>
                           )}
@@ -2962,6 +3135,17 @@ export default function AdminPanel({
                         title={isFa ? 'ویرایش' : 'Edit'}
                       >
                         <Edit className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectTargetProduct(prod);
+                          setRejectReasonDraft(prod.rejectionReason || '');
+                        }}
+                        className="p-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                        title={isFa ? 'رد محصول با دلیل' : 'Reject with Reason'}
+                      >
+                        <X className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
@@ -4884,9 +5068,393 @@ export default function AdminPanel({
             </div>
           )}
 
-          {/* SUB-TAB 2D: ANALYTICS & CLOUD STATUS */}
+          {/* SUB-TAB 2D: VISITOR ANALYTICS, INTERACTIONS & CLOUD STATUS */}
           {catalogSubTab === 'analytics' && (
             <div className="space-y-5">
+              {/* Visitor Telemetry Analytics Dashboard */}
+              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
+                  <div>
+                    <div className="flex items-center gap-2 text-[#304b3d]">
+                      <BarChart3 className="w-5 h-5" />
+                      <h3 className="text-sm font-black text-[#25332d]">
+                        {isFa ? 'آنالیتیکس جامع بازدیدکنندگان سایت (ثبت‌شده در پایگاه‌داده)' : 'Live Website Visitor Analytics'}
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#64756d] mt-0.5">
+                      {isFa
+                        ? 'پایش دقیق بازدید صفحات، دستگاه کاربران، منبع ورودی، صفحات محصول، غرفه‌ها و لاگ‌های لحظه‌ای (بدون ثبت ربات‌ها).'
+                        : 'Tracks real human page views, unique sessions, devices, top products/stores, and referrers.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-1">
+                      {([
+                        { d: 1, labelFa: '۲۴ ساعت', labelEn: '24h' },
+                        { d: 7, labelFa: '۷ روز', labelEn: '7d' },
+                        { d: 30, labelFa: '۳۰ روز', labelEn: '30d' },
+                        { d: 90, labelFa: '۹۰ روز', labelEn: '90d' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.d}
+                          type="button"
+                          onClick={() => setVisitorDays(opt.d)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            visitorDays === opt.d
+                              ? 'bg-[#304b3d] text-white'
+                              : 'text-[#4c5e56] hover:text-[#25332d]'
+                          }`}
+                        >
+                          {isFa ? opt.labelFa : opt.labelEn}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={visitorLoading}
+                      onClick={() => void loadVisitorAnalytics(visitorDays)}
+                      className="min-h-9 px-3 rounded-xl border border-[#dce4db] bg-[#f7f6f2] hover:bg-[#edf2eb] text-xs font-bold text-[#304b3d] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${visitorLoading ? 'animate-spin' : ''}`} />
+                      <span>{isFa ? 'بروزرسانی' : 'Refresh'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {visitorError && (
+                  <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-bold text-rose-700">
+                    {visitorError}
+                  </div>
+                )}
+
+                {(() => {
+                  const sum = visitorAnalytics?.summary || {
+                    totalViews: 0,
+                    uniqueSessions: 0,
+                    guestViews: 0,
+                    loggedInViews: 0,
+                    todayViews: 0,
+                    todayUniqueSessions: 0,
+                    arViews: 0,
+                  };
+                  const dailySeries: Array<{ day: string; views: number; uniqueVisitors: number }> =
+                    visitorAnalytics?.dailySeries || [];
+                  const maxDailyViews = Math.max(1, ...dailySeries.map((d) => d.views));
+                  const byDevice: Array<{ device: string; count: number }> = visitorAnalytics?.byDevice || [];
+                  const byPageType: Array<{ pageType: string; count: number }> = visitorAnalytics?.byPageType || [];
+                  const topProducts: Array<{
+                    productId: string;
+                    title: string;
+                    imageUrl?: string | null;
+                    sellerName?: string | null;
+                    views: number;
+                    uniqueVisitors: number;
+                  }> = visitorAnalytics?.topProducts || [];
+                  const topStores: Array<{ storeId: string; title: string; views: number }> =
+                    visitorAnalytics?.topStores || [];
+                  const topReferrers: Array<{ referrer: string; count: number }> =
+                    visitorAnalytics?.topReferrers || [];
+                  const recentLogs: Array<any> = visitorAnalytics?.recentLogs || [];
+                  const filteredRecentLogs =
+                    visitorPageFilter === 'all'
+                      ? recentLogs
+                      : recentLogs.filter((r) => r.pageType === visitorPageFilter);
+
+                  const pageTypeLabel = (pt: string) => {
+                    const map: Record<string, string> = {
+                      home: isFa ? 'صفحه اصلی' : 'Home',
+                      catalog: isFa ? 'گالری / دسته‌بندی' : 'Catalog',
+                      product: isFa ? 'صفحه محصول' : 'Product',
+                      store: isFa ? 'صفحه غرفه' : 'Store',
+                      blog: isFa ? 'مجله و وبلاگ' : 'Blog',
+                      cart: isFa ? 'سبد خرید' : 'Cart',
+                      ar: isFa ? 'نمایش زنده AR' : 'AR View',
+                      studio: isFa ? 'شبیه‌ساز سه‌بعدی' : '3D Studio',
+                      about: isFa ? 'درباره ما' : 'About',
+                      contact: isFa ? 'تماس با ما' : 'Contact',
+                      legal: isFa ? 'قوانین' : 'Legal',
+                      dashboard: isFa ? 'پنل کاربری' : 'Dashboard',
+                      other: isFa ? 'سایر' : 'Other',
+                    };
+                    return map[pt] || pt;
+                  };
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
+                          <span className="text-[11px] text-[#64756d] block">
+                            {isFa ? `کل بازدید (${visitorDays} روز)` : `Page Views (${visitorDays}d)`}
+                          </span>
+                          <div className="text-xl font-black text-[#25332d] mt-1 tabular-nums">
+                            {Number(sum.totalViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
+                          <span className="text-[11px] text-[#64756d] block">
+                            {isFa ? 'بازدیدکنندگان یکتا' : 'Unique Visitors'}
+                          </span>
+                          <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">
+                            {Number(sum.uniqueSessions).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
+                          <span className="text-[11px] text-[#64756d] block">
+                            {isFa ? 'بازدید ۲۴ ساعت اخیر' : 'Last 24h Views'}
+                          </span>
+                          <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">
+                            {Number(sum.todayViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}{' '}
+                            <span className="text-[11px] font-bold text-[#64756d]">
+                              ({Number(sum.todayUniqueSessions).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'یکتا' : 'uniq'})
+                            </span>
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
+                          <span className="text-[11px] text-[#64756d] block">
+                            {isFa ? 'میهمان / اعضای واردشده' : 'Guest / Logged-in'}
+                          </span>
+                          <div className="text-sm font-black text-[#25332d] mt-1.5 tabular-nums">
+                            {Number(sum.guestViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')} /{' '}
+                            <span className="text-[#304b3d]">
+                              {Number(sum.loggedInViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#edf5ef] border border-[#bdd1c3]">
+                          <span className="text-[11px] text-[#304b3d] block">
+                            {isFa ? 'اجرای نمایش زنده (AR)' : 'Live AR Views'}
+                          </span>
+                          <div className="text-xl font-black text-[#25332d] mt-1 tabular-nums">
+                            {Number(sum.arViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Daily Trend & Breakdowns */}
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                        <div className="lg:col-span-6 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
+                          <div className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'روند روزانه بازدیدها و کاربران یکتا' : 'Daily Visits & Unique Visitors'}
+                          </div>
+                          {dailySeries.length > 0 ? (
+                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                              {dailySeries.map((item) => (
+                                <div key={item.day} className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px] tabular-nums">
+                                    <span className="font-mono text-[#4c5e56]">{item.day}</span>
+                                    <span className="font-bold text-[#25332d]">
+                                      {item.views} {isFa ? 'بازدید' : 'views'} · {item.uniqueVisitors} {isFa ? 'نفر یکتا' : 'unique'}
+                                    </span>
+                                  </div>
+                                  <div className="h-2 w-full rounded-full bg-[#e6ebe4] overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#304b3d] rounded-full"
+                                      style={{ width: `${Math.max(4, Math.round((item.views / maxDailyViews) * 100))}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="py-8 text-center text-xs text-[#64756d]">
+                              {isFa ? 'در این بازه زمانی هنوز بازدیدی ثبت نشده است.' : 'No visits recorded in this window.'}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="lg:col-span-3 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
+                          <div className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'نوع دستگاه و منابع ورود' : 'Devices & Referrers'}
+                          </div>
+                          <div className="space-y-1.5">
+                            {byDevice.map((d) => {
+                              const pct = sum.totalViews > 0 ? Math.round((d.count / sum.totalViews) * 100) : 0;
+                              const label =
+                                d.device === 'mobile'
+                                  ? isFa ? 'موبایل' : 'Mobile'
+                                  : d.device === 'tablet'
+                                  ? isFa ? 'تبلت' : 'Tablet'
+                                  : isFa ? 'دسکتاپ' : 'Desktop';
+                              return (
+                                <div key={d.device} className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-[#eceee9] tabular-nums">
+                                  <span className="font-bold text-[#25332d]">{label}</span>
+                                  <span className="text-[#304b3d] font-bold">{d.count} ({pct}%)</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className="pt-2 border-t border-[#eceee9] space-y-1">
+                            <span className="text-[11px] font-bold text-[#64756d] block">
+                              {isFa ? 'برترین مبدا ورود:' : 'Top Referrers:'}
+                            </span>
+                            {topReferrers.slice(0, 5).map((r) => (
+                              <div key={r.referrer} className="flex items-center justify-between text-[11px] tabular-nums">
+                                <span className="truncate font-mono text-[#4c5e56] max-w-[140px]">{r.referrer}</span>
+                                <span className="font-bold text-[#25332d]">{r.count}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-3 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
+                          <div className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'توزیع صفحات پربازدید' : 'Views by Section'}
+                          </div>
+                          <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                            {byPageType.map((pt) => (
+                              <div key={pt.pageType} className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-[#eceee9] tabular-nums">
+                                <span className="font-bold text-[#25332d]">{pageTypeLabel(pt.pageType)}</span>
+                                <span className="font-black text-[#304b3d]">{pt.count}</span>
+                              </div>
+                            ))}
+                            {byPageType.length === 0 && (
+                              <div className="text-[11px] text-[#64756d] py-4 text-center">
+                                {isFa ? 'داده‌ای ثبت نشده است' : 'No data'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Top Viewed Products & Stores */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
+                          <div className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'پربازدیدترین محصولات بر اساس لاگ بازدیدکننده' : 'Top Viewed Products'}
+                          </div>
+                          <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                            {topProducts.map((tp) => (
+                              <div key={tp.productId} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-[#eceee9] text-xs">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-[#25332d] truncate">{tp.title}</div>
+                                  {tp.sellerName && (
+                                    <div className="text-[10px] text-[#64756d] truncate">{tp.sellerName}</div>
+                                  )}
+                                </div>
+                                <div className="shrink-0 text-[11px] font-bold text-[#304b3d] tabular-nums">
+                                  {tp.views} {isFa ? 'بازدید' : 'views'} · {tp.uniqueVisitors} {isFa ? 'یکتا' : 'uniq'}
+                                </div>
+                              </div>
+                            ))}
+                            {topProducts.length === 0 && (
+                              <div className="text-[11px] text-[#64756d] py-6 text-center">
+                                {isFa ? 'هنوز بازدید محصولی ثبت نشده است.' : 'No product views yet.'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
+                          <div className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'پربازدیدترین غرفه‌ها و فروشگاه‌ها' : 'Top Viewed Stores'}
+                          </div>
+                          <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                            {topStores.map((ts) => (
+                              <div key={ts.storeId} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-[#eceee9] text-xs">
+                                <span className="font-bold text-[#25332d] truncate">{ts.title}</span>
+                                <span className="shrink-0 text-[11px] font-bold text-[#304b3d] tabular-nums">
+                                  {ts.views} {isFa ? 'بازدید' : 'views'}
+                                </span>
+                              </div>
+                            ))}
+                            {topStores.length === 0 && (
+                              <div className="text-[11px] text-[#64756d] py-6 text-center">
+                                {isFa ? 'هنوز بازدید غرفه‌ای ثبت نشده است.' : 'No store views yet.'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Recent Live Visitor Logs */}
+                      <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-black text-[#25332d]">
+                            {isFa ? 'فهرست آخرین بازدیدکنندگان و صفحات دیده‌شده' : 'Recent Visitor Activity Log'}
+                          </span>
+                          <select
+                            value={visitorPageFilter}
+                            onChange={(e) => setVisitorPageFilter(e.target.value)}
+                            className="min-h-8 rounded-lg border border-[#dce4db] bg-white px-2.5 text-[11px] font-bold text-[#25332d]"
+                          >
+                            <option value="all">{isFa ? 'همه بخش‌ها' : 'All Pages'}</option>
+                            {byPageType.map((pt) => (
+                              <option key={pt.pageType} value={pt.pageType}>
+                                {pageTypeLabel(pt.pageType)} ({pt.count})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                          <table className="w-full text-[11px] text-right">
+                            <thead className="bg-[#f0f3ef] text-[#4c5e56] sticky top-0">
+                              <tr>
+                                <th className="p-2 font-bold">{isFa ? 'زمان' : 'Time'}</th>
+                                <th className="p-2 font-bold">{isFa ? 'بخش / عنوان' : 'Page / Title'}</th>
+                                <th className="p-2 font-bold">{isFa ? 'مسیر URL' : 'Path'}</th>
+                                <th className="p-2 font-bold">{isFa ? 'بازدیدکننده' : 'Visitor'}</th>
+                                <th className="p-2 font-bold">{isFa ? 'دستگاه / مرورگر' : 'Device'}</th>
+                                <th className="p-2 font-bold">{isFa ? 'مبدا' : 'Referrer'}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#eceee9] bg-white">
+                              {filteredRecentLogs.map((log) => (
+                                <tr key={log.id} className="hover:bg-[#fbfbf9]">
+                                  <td className="p-2 whitespace-nowrap text-[#64756d] tabular-nums">
+                                    {log.createdAt
+                                      ? new Date(log.createdAt).toLocaleString(isFa ? 'fa-IR' : 'en-US', {
+                                          month: 'short',
+                                          day: 'numeric',
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })
+                                      : '-'}
+                                  </td>
+                                  <td className="p-2">
+                                    <span className="font-bold text-[#304b3d]">{pageTypeLabel(log.pageType)}</span>
+                                    {log.entityTitle && (
+                                      <span className="block text-[10px] text-[#64756d] truncate max-w-[180px]">
+                                        {log.entityTitle}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2 font-mono text-[10px] text-[#4c5e56] max-w-[180px] truncate" dir="ltr">
+                                    {log.path}
+                                  </td>
+                                  <td className="p-2 whitespace-nowrap">
+                                    {log.userName ? (
+                                      <span className="font-bold text-[#25332d]">
+                                        {log.userName} ({log.userRole})
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#64756d] font-mono">
+                                        {isFa ? 'میهمان' : 'Guest'} · {String(log.sessionId).slice(0, 10)}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2 whitespace-nowrap text-[#4c5e56]">
+                                    {log.deviceType} · {log.osName} / {log.browserName}
+                                  </td>
+                                  <td className="p-2 font-mono text-[10px] text-[#64756d]">{log.referrerHost}</td>
+                                </tr>
+                              ))}
+                              {filteredRecentLogs.length === 0 && (
+                                <tr>
+                                  <td colSpan={6} className="p-6 text-center text-[#64756d]">
+                                    {isFa ? 'رکورد بازدیدی برای نمایش وجود ندارد.' : 'No visitor log entries yet.'}
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
                 <div className="md:col-span-7 rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
                   <div className="flex items-center gap-2 text-[#304b3d]">
@@ -5571,8 +6139,8 @@ export default function AdminPanel({
                 return {
                   seller: sel,
                   totalProducts: sProds.length,
-                  approvedProducts: sProds.filter((p) => p.approved !== false).length,
-                  pendingProducts: sProds.filter((p) => p.approved === false).length,
+                  approvedProducts: sProds.filter((p) => p.approved !== false && p.moderationStatus !== 'rejected').length,
+                  pendingProducts: sProds.filter((p) => p.approved === false && p.moderationStatus !== 'rejected').length,
                   outOfStockProducts: sProds.filter((p) => getEffectiveStockStatus(p) !== 'in_stock').length,
                   collectionsCount: sCols.length,
                   discountedItemsCount: sDiscProds.length,
@@ -6072,6 +6640,152 @@ export default function AdminPanel({
           }}
           onCancel={() => setAdminDeletingProductConfirm(null)}
         />
+      )}
+
+      {/* Reject Product with Reason Modal */}
+      {rejectTargetProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          dir={isFa ? 'rtl' : 'ltr'}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!rejectTargetProduct) return;
+              const reason = rejectReasonDraft.trim();
+              if (reason.length < 4) {
+                triggerFeedback(
+                  isFa ? 'لطفاً دلیل رد محصول را (حداقل ۴ کاراکتر) بنویسید.' : 'Please enter a clear rejection reason.',
+                  true
+                );
+                return;
+              }
+              setRejectSaving(true);
+              try {
+                await rejectProduct(rejectTargetProduct.id, reason);
+                triggerFeedback(
+                  isFa
+                    ? `محصول «${rejectTargetProduct.titleFa}» رد شد و دلیل برای فروشنده ارسال گردید.`
+                    : `"${rejectTargetProduct.titleEn}" rejected with reason.`
+                );
+                setRejectTargetProduct(null);
+                setRejectReasonDraft('');
+              } catch (err: any) {
+                triggerFeedback(err?.message || (isFa ? 'خطا در رد محصول' : 'Failed to reject product'), true);
+              } finally {
+                setRejectSaving(false);
+              }
+            }}
+            className="w-full max-w-lg rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#eceee9]">
+              <div className="flex items-center gap-2 text-amber-700">
+                <AlertTriangle className="w-5 h-5" />
+                <div>
+                  <h3 className="text-sm font-black text-[#25332d]">
+                    {isFa ? 'رد محصول با ثبت دلیل برای فروشنده' : 'Reject Product with Reason'}
+                  </h3>
+                  <p className="text-xs text-[#64756d] mt-0.5">
+                    {isFa ? rejectTargetProduct.titleFa : rejectTargetProduct.titleEn} · {rejectTargetProduct.sellerName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectTargetProduct(null);
+                  setRejectReasonDraft('');
+                }}
+                className="p-1.5 rounded-lg text-[#64756d] hover:bg-[#f7f6f2] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-[11px] font-bold text-[#4c5e56] block">
+                {isFa ? 'دلایل پرتکرار (برای انتخاب سریع کلیک کنید):' : 'Quick Reasons:'}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {(isFa
+                  ? [
+                      'تصویر محصول نامناسب یا بی‌کیفیت است',
+                      'ابعاد واقعی محصول نادرست یا ناقص وارد شده است',
+                      'عنوان یا توضیحات محصول ناقص است',
+                      'قیمت‌گذاری یا واحد شمارش نامعتبر است',
+                      'دسته‌بندی یا متریال اشتباه انتخاب شده است',
+                    ]
+                  : [
+                      'Product image quality is too low or unclear',
+                      'Physical dimensions are inaccurate or missing',
+                      'Title or description needs improvement',
+                      'Pricing or unit setup is invalid',
+                      'Wrong category or material selected',
+                    ]
+                ).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRejectReasonDraft(preset)}
+                    className="px-2.5 py-1 rounded-lg border border-[#dce4db] bg-[#f7f6f2] hover:border-[#304b3d] text-[11px] font-bold text-[#25332d] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="space-y-1.5 block">
+              <span className="text-xs font-bold text-[#25332d]">
+                {isFa ? 'متن کامل دلیل رد (این متن عیناً به فروشنده نمایش داده می‌شود) *' : 'Rejection Reason (Shown to Seller) *'}
+              </span>
+              <textarea
+                rows={4}
+                required
+                minLength={4}
+                maxLength={1000}
+                autoFocus
+                value={rejectReasonDraft}
+                onChange={(e) => setRejectReasonDraft(e.target.value)}
+                placeholder={
+                  isFa
+                    ? 'توضیح دهید فروشنده دقیقاً چه بخش‌هایی را باید اصلاح کند تا محصول تایید شود...'
+                    : 'Explain what the seller needs to fix before resubmitting...'
+                }
+                className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-3 text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d] resize-none"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectTargetProduct(null);
+                  setRejectReasonDraft('');
+                }}
+                className="min-h-10 px-4 py-2 rounded-xl border border-[#dce4db] bg-white text-xs font-bold text-[#4c5e56] cursor-pointer"
+              >
+                {isFa ? 'انصراف' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={rejectSaving || rejectReasonDraft.trim().length < 4}
+                className="min-h-10 px-5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>
+                  {rejectSaving
+                    ? isFa
+                      ? 'در حال ثبت...'
+                      : 'Submitting...'
+                    : isFa
+                    ? 'تایید و رد محصول'
+                    : 'Confirm Rejection'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
       {/* Admin New-Price Prompt Modal for Restocking */}
       {adminRestockTarget && (() => {

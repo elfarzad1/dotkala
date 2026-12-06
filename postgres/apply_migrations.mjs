@@ -13,6 +13,8 @@ try {
     '006_email_verification.sql',
     '007_phase1_indexes.sql',
     '008_phase2_orders_addresses_seo.sql',
+    '009_phase4_indexes.sql',
+    '010_phase3_analytics_and_moderation.sql',
   ]) {
     await client.query(await readFile(new URL(`./${migration}`, import.meta.url), 'utf8'));
   }
