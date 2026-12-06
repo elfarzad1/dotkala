@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { HelpCircle, MessageCircle, Send, ShieldCheck, Trash2, Store, CheckCircle2, AlertCircle } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { ProductQuestion } from '../types/database';
 import { localAuthMode } from '../lib/localAuth';
 import { secureGetItem, secureSetItem } from '../utils/secureStorage';
@@ -14,7 +14,9 @@ interface ProductQASectionProps {
 
 export default function ProductQASection({ productId, sellerId, language }: ProductQASectionProps) {
   const isFa = language === 'fa';
-  const { user, openAuthModal, allProducts } = useAuth();
+  const { user } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
+  const { allProducts } = useCatalog();
   const [questions, setQuestions] = useState<ProductQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [newQuestion, setNewQuestion] = useState('');

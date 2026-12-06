@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { ProductReview } from '../types/database';
-import { useAuth } from './AuthContext';
+import { useAuthSession, useCatalog } from './AuthContext';
 import { logServerEvent } from '../utils/serverLogger';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { secureGetItem, secureSetItem } from '../utils/secureStorage';
@@ -67,7 +67,8 @@ const mapRowToReview = (r: any, includeEmail = false): ProductReview => ({
 });
 
 export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, allProducts } = useAuth();
+  const { user } = useAuthSession();
+  const { allProducts } = useCatalog();
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [myReviews, setMyReviews] = useState<ProductReview[]>([]);
   const [loading, setLoading] = useState<boolean>(false);

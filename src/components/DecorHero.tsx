@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, Sparkles } from 'lucide-react';
 import { Category } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useCatalog } from '../contexts/AuthContext';
 import {
   DEFAULT_HERO_SLIDES,
   buildHeroGradientOverlay,
@@ -16,7 +16,7 @@ interface DecorHeroProps {
 }
 
 export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroProps) {
-  const { activeHeroSlides } = useAuth();
+  const { activeHeroSlides } = useCatalog();
   const slides = activeHeroSlides.length > 0 ? activeHeroSlides : DEFAULT_HERO_SLIDES;
 
   const [active, setActive] = useState(0);

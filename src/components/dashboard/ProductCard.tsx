@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { ProductItem, ProductType } from '../../types/database';
 import { Heart, Image as ImageIcon, Sparkles, Loader2 } from 'lucide-react';
 import { preloadImage } from '../../utils/imageCompressor';
-import { useAuth } from '../../contexts/AuthContext';
+import { useCatalog } from '../../contexts/AuthContext';
 import { getEffectiveProductCategorySlug, resolveCategoryDef } from '../../utils/productCategories';
 import ResponsiveImage from '../common/ResponsiveImage';
 
@@ -17,8 +17,8 @@ export interface ProductCardProps {
   isLight?: boolean;
 }
 
-export function ProductCard({ product, isFa, onLaunch, onFavToggle, isFav, isLight = false }: ProductCardProps) {
-  const { categories } = useAuth();
+export const ProductCard = React.memo(function ProductCard({ product, isFa, onLaunch, onFavToggle, isFav, isLight = false }: ProductCardProps) {
+  const { categories } = useCatalog();
   const [isLoading, setIsLoading] = useState(false);
   const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(product, categories), categories);
 
@@ -152,6 +152,6 @@ export function ProductCard({ product, isFa, onLaunch, onFavToggle, isFav, isLig
       </button>
     </motion.div>
   );
-}
+});
 
 export default ProductCard;

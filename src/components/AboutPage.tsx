@@ -13,7 +13,7 @@ import {
   Store,
 } from 'lucide-react';
 import { Language } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useCatalog } from '../contexts/AuthContext';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
 import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
 import SEO from './SEO';
@@ -30,7 +30,7 @@ interface AboutPageProps {
 export default function AboutPage({ language, onNavigate, onOpenCart }: AboutPageProps) {
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible();
-  const { allUserProfiles, allProducts, activeCategories } = useAuth();
+  const { allUserProfiles, allProducts, activeCategories } = useCatalog();
 
   const stats = useMemo(() => {
     const activeSellers = allUserProfiles.filter(

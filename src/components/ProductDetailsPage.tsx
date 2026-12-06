@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
@@ -26,7 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { Language } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
+import { localAuthMode } from '../lib/localAuth';
 import { productPath } from '../utils/productPath';
 import SEO from './SEO';
 import { useReviews } from '../contexts/ReviewsContext';
@@ -78,6 +79,8 @@ interface Props {
   onSelectProduct?: (product: any) => void;
 }
 
+const fullProductDetailCache = new Map<string, Record<string, any>>();
+
 export default function ProductDetailsPage({
   isOpen,
   onClose,
@@ -91,7 +94,16 @@ export default function ProductDetailsPage({
   onOpenCart,
   onSelectProduct,
 }: Props) {
-  const { favorites, toggleFavorite, allUserProfiles, allProducts, user, openAuthModal, categories, storeCollections } = useAuth();
+  const { user, favoriteIdSet, toggleFavorite } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
+  const {
+    allUserProfiles,
+    allProducts,
+    sellerByUidMap,
+    suspendedSellerIdsSet,
+    categories,
+    storeCollections,
+  } = useCatalog();
   const { getProductRating, loadProductReviews } = useReviews();
   const { lines, add, setQuantity, remove } = useCart();
   const { sendPriceInquiry } = useContactMessages();
@@ -130,10 +142,62 @@ export default function ProductDetailsPage({
   const handleStickyCartRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    setActiveProduct(initialProduct);
+    if (!initialProduct) {
+      setActiveProduct(null);
+      return;
+    }
+    const cached = initialProduct.id ? fullProductDetailCache.get(initialProduct.id) : undefined;
+    setActiveProduct(cached ? { ...initialProduct, ...cached, __fullHydrated: true } : initialProduct);
   }, [initialProduct?.id]);
 
   const product = activeProduct || initialProduct;
+
+  useEffect(() => {
+    const productId = product?.id;
+    if (!isOpen || !localAuthMode || !productId || product?.__fullHydrated || product?.sellerId === 'system-preset') {
+      return;
+    }
+    const cached = fullProductDetailCache.get(productId);
+    if (cached) {
+      setActiveProduct((prev: any) => (prev?.id === productId ? { ...prev, ...cached, __fullHydrated: true } : prev));
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/local-catalog/public-products/${encodeURIComponent(productId)}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const raw = data?.product;
+        if (!raw || cancelled) return;
+        const patch: Record<string, any> = {
+          descriptionFa: raw.description_fa ?? raw.descriptionFa ?? '',
+          descriptionEn: raw.description_en ?? raw.descriptionEn ?? '',
+        };
+        if (Array.isArray(raw.size_variants ?? raw.sizeVariants)) {
+          patch.sizeVariants = raw.size_variants ?? raw.sizeVariants;
+        }
+        if ((raw.ar_aspect_ratio ?? raw.arAspectRatio) !== undefined) {
+          patch.arAspectRatio = raw.ar_aspect_ratio ?? raw.arAspectRatio;
+        }
+        if (raw.unit_label_fa ?? raw.unitLabelFa) patch.unitLabelFa = raw.unit_label_fa ?? raw.unitLabelFa;
+        if (raw.unit_label_en ?? raw.unitLabelEn) patch.unitLabelEn = raw.unit_label_en ?? raw.unitLabelEn;
+        if (raw.max_order_qty ?? raw.maxOrderQty) patch.maxOrderQty = raw.max_order_qty ?? raw.maxOrderQty;
+
+        fullProductDetailCache.set(productId, patch);
+        setActiveProduct((prev: any) =>
+          prev?.id === productId ? { ...prev, ...patch, __fullHydrated: true } : prev
+        );
+      } catch {
+        // Keep slim bootstrap summary gracefully if detail fetch fails
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, product?.id, product?.__fullHydrated, product?.sellerId]);
 
   useEffect(() => {
     setImageFailed(false);
@@ -319,6 +383,21 @@ export default function ProductDetailsPage({
     isFa,
   ]);
 
+  const effectiveCatSlug = product ? getEffectiveProductCategorySlug(product, categories) : '';
+  const relatedProducts = useMemo(() => {
+    if (!product) return [];
+    const curId = product.id;
+    const curSellerId = product.sellerId;
+    return (allProducts || [])
+      .filter(
+        p =>
+          p.id !== curId &&
+          isProductPubliclyVisible(p, suspendedSellerIdsSet) &&
+          (getEffectiveProductCategorySlug(p, categories) === effectiveCatSlug || p.sellerId === curSellerId)
+      )
+      .slice(0, 8);
+  }, [allProducts, product?.id, product?.sellerId, effectiveCatSlug, categories, suspendedSellerIdsSet]);
+
   if (!isOpen || !product) return null;
 
   const title =
@@ -328,10 +407,9 @@ export default function ProductDetailsPage({
     product.title ||
     '';
   const sellerName = product.sellerName || product.seller_name || (isFa ? 'فروشگاه همکار' : 'Partner store');
-  const seller = allUserProfiles.find(
-    profile => profile.uid === product.sellerId || profile.displayName === sellerName
-  );
-  const effectiveCatSlug = getEffectiveProductCategorySlug(product, categories);
+  const seller =
+    (product.sellerId ? sellerByUidMap.get(product.sellerId) : undefined) ||
+    allUserProfiles.find(profile => profile.displayName === sellerName);
   const categoryDef = resolveCategoryDef(effectiveCatSlug, categories);
   const baseType = resolveBaseType(effectiveCatSlug, categories);
   const isRug = baseType === 'rug';
@@ -569,15 +647,6 @@ export default function ProductDetailsPage({
     }
     add(product.id, orderingRules.maxOrderQty, variantCartPayload);
   };
-
-  const relatedProducts = (allProducts || [])
-    .filter(
-      p =>
-        p.id !== product.id &&
-        isProductPubliclyVisible(p) &&
-        (getEffectiveProductCategorySlug(p, categories) === effectiveCatSlug || p.sellerId === product.sellerId)
-    )
-    .slice(0, 8);
 
   return (
     <div ref={pageContainerRef} className="fixed inset-0 z-50 overflow-y-auto bg-[#f7f6f2] text-[#25332d]" dir={isFa ? 'rtl' : 'ltr'}>
@@ -955,13 +1024,13 @@ export default function ProductDetailsPage({
 
                 <button
                   type="button"
-                  aria-pressed={favorites.includes(product.id)}
+                  aria-pressed={favoriteIdSet.has(product.id)}
                   onClick={() => toggleFavorite(product.id)}
                   className="flex min-h-11 items-center gap-2 rounded-full border border-[#dce4db] bg-white px-4 text-xs font-bold hover:border-[#849a8d] transition"
                 >
                   <Heart
                     size={17}
-                    className={favorites.includes(product.id) ? 'fill-rose-500 text-rose-500' : ''}
+                    className={favoriteIdSet.has(product.id) ? 'fill-rose-500 text-rose-500' : ''}
                   />
                   <span>{isFa ? 'علاقه‌مندی' : 'Favorite'}</span>
                 </button>

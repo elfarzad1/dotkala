@@ -45,10 +45,10 @@
 - [x] افزودن `moderation_status` و `rejection_reason` به جدول `products` + فرم رد با دلیل در `AdminPanel` و نمایش آن + امکان اصلاح و ارسال مجدد در `SellerPanel`
 - [x] جداسازی ابعاد واقعی محصول واردشده توسط فروشنده (برای نمایش در فرم و صفحه محصول) از محاسبه نسبت تصویر ورودی (حفظ محاسبه نسبی به‌صورت داخلی فقط برای تولید فایل AR بدون نمایش/بازنویسی روی ورودی کاربر)
 
-### ⏳ فاز ۴: بهینه‌سازی سرعت فرانت‌اند و کاهش حجم باندل
-- [ ] تفکیک `AuthContext` به کانتکست‌های کوچک‌تر برای جلوگیری از رندر مجدد کل اپ
-- [ ] تبدیل جستجو و فیلترهای `O(N×M)` به ساختار `Map` و افزودن Debounce
-- [ ] سبک‌سازی `/api/local-catalog/public-bootstrap` و صفحه‌بندی کاتالوگ
+### ✅ فاز ۴: بهینه‌سازی سرعت فرانت‌اند و کاهش حجم باندل (تکمیل و تست‌شده)
+- [x] تفکیک `AuthContext` به کانتکست‌های کوچک‌تر برای جلوگیری از رندر مجدد کل اپ
+- [x] تبدیل جستجو و فیلترهای `O(N×M)` به ساختار `Map` و افزودن Debounce
+- [x] سبک‌سازی `/api/local-catalog/public-bootstrap` و صفحه‌بندی کاتالوگ
 
 ### ⏳ فاز ۵ (نهایی): بنر و CMS ادمین + دسته‌بندی‌ها و محصولات مشابه + بازدیدهای اخیر + پاک‌سازی و ماژولارسازی + امنیت ورودی + UX تب‌ها و موبایل
 - [ ] تکمیل ساختار بنر وب‌سایت (`DecorHero.tsx`): حذف دکمه `Pause` و حذف `span` بیهوده روی اسلاید، افزودن تیک فعال/محو کردن دکمه بنر و لینک مقصد آن در بخش مدیریت بنر پنل ادمین
@@ -97,3 +97,14 @@
 - **جداسازی ابعاد واقعی محصول از نسبت تصویر AR (`SellerPanel.tsx`، `EditProductModal.tsx`، `ProductDetailsPage.tsx`، `ARCamera.tsx`، `singleProductARExporter.ts`، `glbUsdzEngine.ts`):**
   - توقف بازنویسی خودکار عرض و طول واردشده توسط فروشنده بر اساس تصویر ورودی و حذف نمایش عدد نسبت تصویر در فرم‌ها و مشخصات محصول.
   - ذخیره بی‌سروصدای `ar_aspect_ratio` در دیتابیس و استفاده از آن صرفاً درون موتور تولید مدل ۳بعدی AR برای جلوگیری از کشیدگی بافت تک‌قطعه، در حالی که ابعاد واقعی سانتی‌متری فروشنده بدون تغییر برای خریدار نمایش داده می‌شود.
+
+### فاز ۴ — ۱۴۰۳/۰۹/۱۶ (تکمیل شد)
+- **تفکیک `AuthContext` به کانتکست‌های مجزا (`src/contexts/AuthContext.tsx` و کامپوننت‌های فروشگاه):**
+  - تقسیم کانتکست یکپارچه به ۵ کانتکست ممو‌شده (`AuthSessionContext`، `AuthModalContext`، `ServerStatusContext`، `CatalogContext`، `EngagementContext`) با الگوی `actionsImplRef` + `stableActions` جهت حفظ مرجع پایدار توابع و جلوگیری از رندر مجدد کل اپ هنگام تغییر وضعیت شبکه، مودال ورود، علاقه‌مندی‌ها یا ثبت تعامل.
+  - مهاجرت کامپوننت‌های کلیدی فروشگاه (`App`، `DecorHero`، `DecorGateway`، `CategorySelection`، `BestProducts`، `MarketplaceCatalog`، `ProductDetailsPage`، `CartPage`، `TopHeaderTools`، `GlobalNavigation`، `ProductQASection`، `ProductReviewsModal`، `ReviewsContext` و `ContactMessagesContext`) به اسلایس‌های اختصاصی.
+- **الگوریتم‌های `O(1)` و Debounce جستجو (`src/utils/productPath.ts`، `src/utils/productCategories.ts`، `src/utils/useDebouncedValue.ts`):**
+  - ایندکس‌سازی تک‌گذری با `WeakMap` برای مسیرهای محصول و فروشگاه و حل دسته‌بندی‌ها جهت حذف جستجوها و مرتب‌سازی‌های `O(N²)` در رندر لیست‌ها؛ افزودن `productByIdMap`، `sellerByUidMap`، `suspendedSellerIdsSet` و `favoriteIdSet`.
+  - پیاده‌سازی `useDebouncedValue` برای ورودی‌های جستجو در هدر، پاساژ دکوراسیون و کاتالوگ، و تک‌گذری کردن گروه‌بندی کالکشن‌ها و دسته‌ها در `DecorGateway` و `MarketplaceCatalog`.
+- **سبک‌سازی بوت‌استرپ، بارگذاری تنبل جزئیات و صفحه‌بندی واقعی (`server.ts`، `ProductDetailsPage.tsx`، `MarketplaceCatalog.tsx`، `vite.config.ts`):**
+  - کوچک‌سازی خروجی `/api/local-catalog/public-bootstrap` با حذف کلیدهای پیش‌فرض/خالی، ارسال اسلایدهای فعال، خلاصه‌سازی توضیحات تا ۲۲۰ کاراکتر و افزودن دو مسیر جدید `/api/local-catalog/public-products/:id` (هیدراتاسیون کامل در لحظه بازشدن محصول با کش حافظه) و `/api/local-catalog/catalog-page` (صفحه‌بندی ایندکس‌شده سرور).
+  - جایگزینی نمایش تجمعی کارت‌ها در `MarketplaceCatalog.tsx` با صفحه‌بندی پنجره‌ای واقعی (۱۲ کارت در هر صفحه با کنترل‌های شماره صفحه، قبلی/بعدی و اسکرول خودکار) به‌همراه ایزوله‌سازی باندل `three` در `vite.config.ts`.

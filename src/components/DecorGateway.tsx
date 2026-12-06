@@ -13,12 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { Category } from '../types';
 import { ProductItem } from '../types/database';
 import {
   BASE_TYPE_LABELS,
-  doesProductMatchCategory,
   getEffectiveProductCategorySlug,
   resolveProductOrderingRules,
 } from '../utils/productCategories';
@@ -30,6 +29,7 @@ import CategoryCarousel from './CategoryCarousel';
 import TopHeaderTools from './TopHeaderTools';
 import SiteFooter from './common/SiteFooter';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import SEO from './SEO';
 import ResponsiveImage from './common/ResponsiveImage';
 
@@ -101,9 +101,11 @@ export default function DecorGateway({
     onNavigate(path);
   };
 
-  const { allUserProfiles, allProducts, activeCategories, categories, storeCollections, loading } = useAuth();
+  const { allUserProfiles, allProducts, activeCategories, categories, storeCollections, suspendedSellerIdsSet } = useCatalog();
+  const { loading } = useAuthSession();
   const isHeaderVisible = useScrollHeaderVisible();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 160);
   const [brandPage, setBrandPage] = useState(0);
   const [brandsPaused, setBrandsPaused] = useState(false);
   const [brandsInteracting, setBrandsInteracting] = useState(false);
@@ -112,8 +114,10 @@ export default function DecorGateway({
   );
   const [showAllCategoriesModal, setShowAllCategoriesModal] = useState(false);
   const [allCategoriesSearch, setAllCategoriesSearch] = useState('');
+  const debouncedAllCategoriesSearch = useDebouncedValue(allCategoriesSearch, 160);
   const [showAllStoresModal, setShowAllStoresModal] = useState(false);
   const [allStoresSearch, setAllStoresSearch] = useState('');
+  const debouncedAllStoresSearch = useDebouncedValue(allStoresSearch, 160);
   const [selectedModalStoreCat, setSelectedModalStoreCat] = useState<string | null>(null);
 
   const touchStart = useRef<{ x: number; y: number } | null>(null);
@@ -129,19 +133,9 @@ export default function DecorGateway({
     return () => mq.removeEventListener?.('change', sync);
   }, []);
 
-  const suspendedSellerIds = useMemo(
-    () =>
-      new Set(
-        allUserProfiles
-          .filter((profile) => profile.role === 'seller' && profile.isSuspended)
-          .map((profile) => profile.uid)
-      ),
-    [allUserProfiles]
-  );
-
   const visibleProducts = useMemo(
-    () => allProducts.filter((product) => product.imageUrl && isProductPubliclyVisible(product, suspendedSellerIds)),
-    [allProducts, suspendedSellerIds]
+    () => allProducts.filter((product) => product.imageUrl && isProductPubliclyVisible(product, suspendedSellerIdsSet)),
+    [allProducts, suspendedSellerIdsSet]
   );
 
   const [bestPreviewProducts, setBestPreviewProducts] = useState<ProductItem[]>([]);
@@ -188,12 +182,48 @@ export default function DecorGateway({
     };
   }, [visibleProducts, imageSeed, activeCategories]);
 
+  // Single-pass O(N) category & seller product indexes
+  const { productsByCategoryMap, productsBySellerIdMap, productsBySellerNameMap } = useMemo(() => {
+    const byCat = new Map<string, ProductItem[]>();
+    const bySellerId = new Map<string, ProductItem[]>();
+    const bySellerName = new Map<string, ProductItem[]>();
+    for (const p of visibleProducts) {
+      const catSlug = getEffectiveProductCategorySlug(p, activeCategories);
+      let catArr = byCat.get(catSlug);
+      if (!catArr) {
+        catArr = [];
+        byCat.set(catSlug, catArr);
+      }
+      catArr.push(p);
+
+      if (p.sellerId) {
+        let sArr = bySellerId.get(p.sellerId);
+        if (!sArr) {
+          sArr = [];
+          bySellerId.set(p.sellerId, sArr);
+        }
+        sArr.push(p);
+      }
+      const nName = p.sellerName?.trim().toLocaleLowerCase();
+      if (nName) {
+        let nArr = bySellerName.get(nName);
+        if (!nArr) {
+          nArr = [];
+          bySellerName.set(nName, nArr);
+        }
+        nArr.push(p);
+      }
+    }
+    return {
+      productsByCategoryMap: byCat,
+      productsBySellerIdMap: bySellerId,
+      productsBySellerNameMap: bySellerName,
+    };
+  }, [visibleProducts, activeCategories]);
+
   const nonEmptyCategories = useMemo(
-    () =>
-      activeCategories.filter((cat) =>
-        visibleProducts.some((product) => doesProductMatchCategory(product, cat.slug, activeCategories))
-      ),
-    [activeCategories, visibleProducts]
+    () => activeCategories.filter((cat) => (productsByCategoryMap.get(cat.slug)?.length || 0) > 0),
+    [activeCategories, productsByCategoryMap]
   );
 
   // Alphabetically sorted categories in Persian for View All Categories & Directory filter pills
@@ -203,7 +233,7 @@ export default function DecorGateway({
   );
 
   const modalFilteredCategories = useMemo(() => {
-    const q = allCategoriesSearch.trim().replace(/^#/, '').toLocaleLowerCase();
+    const q = debouncedAllCategoriesSearch.trim().replace(/^#/, '').toLocaleLowerCase();
     if (!q) return sortedAlphabeticalCategories;
     return sortedAlphabeticalCategories.filter((cat) => {
       const metaMatch = [
@@ -214,15 +244,14 @@ export default function DecorGateway({
       ].some((v) => v?.toLocaleLowerCase().includes(q));
       if (metaMatch) return true;
 
-      return visibleProducts.some(
-        (p) =>
-          doesProductMatchCategory(p, cat.slug, activeCategories) &&
-          [p.titleFa, p.titleEn, p.material, ...(p.tags || [])].some((v) =>
-            v?.toLocaleLowerCase().includes(q)
-          )
+      const catProducts = productsByCategoryMap.get(cat.slug) || [];
+      return catProducts.some((p) =>
+        [p.titleFa, p.titleEn, p.material, ...(p.tags || [])].some((v) =>
+          v?.toLocaleLowerCase().includes(q)
+        )
       );
     });
-  }, [sortedAlphabeticalCategories, allCategoriesSearch, visibleProducts, activeCategories]);
+  }, [sortedAlphabeticalCategories, debouncedAllCategoriesSearch, productsByCategoryMap]);
 
   const activeSellerProductsIndex = useMemo(() => {
     const sellerIds = new Set<string>();
@@ -256,8 +285,14 @@ export default function DecorGateway({
       });
   }, [allUserProfiles, activeSellerProductsIndex]);
 
+  const categoryBySlugMap = useMemo(() => {
+    const map = new Map<string, (typeof activeCategories)[number]>();
+    for (const c of activeCategories) map.set(c.slug, c);
+    return map;
+  }, [activeCategories]);
+
   const brands = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
+    const query = debouncedSearch.trim().toLocaleLowerCase();
     return allActiveBrands.filter(
       (profile) =>
         !query ||
@@ -265,22 +300,19 @@ export default function DecorGateway({
           value?.toLocaleLowerCase().includes(query)
         )
     );
-  }, [allActiveBrands, search]);
+  }, [allActiveBrands, debouncedSearch]);
 
   const modalFilteredBrands = useMemo(() => {
-    const q = allStoresSearch.trim().replace(/^#/, '').toLocaleLowerCase();
+    const q = debouncedAllStoresSearch.trim().replace(/^#/, '').toLocaleLowerCase();
     return allActiveBrands.filter((profile) => {
-      const storeProducts = visibleProducts.filter(
-        (p) =>
-          p.sellerId === profile.uid ||
-          (p.sellerName &&
-            profile.displayName &&
-            p.sellerName.trim().toLocaleLowerCase() === profile.displayName.trim().toLocaleLowerCase())
-      );
+      const byId = productsBySellerIdMap.get(profile.uid);
+      const normName = profile.displayName?.trim().toLocaleLowerCase();
+      const byName = normName ? productsBySellerNameMap.get(normName) : undefined;
+      const storeProducts = byId && byId.length > 0 ? byId : (byName || []);
 
       if (selectedModalStoreCat) {
-        const hasCategoryProduct = storeProducts.some((p) =>
-          doesProductMatchCategory(p, selectedModalStoreCat, activeCategories)
+        const hasCategoryProduct = storeProducts.some(
+          (p) => getEffectiveProductCategorySlug(p, activeCategories) === selectedModalStoreCat
         );
         if (!hasCategoryProduct) return false;
       }
@@ -294,7 +326,7 @@ export default function DecorGateway({
 
       return storeProducts.some((p) => {
         const catSlug = getEffectiveProductCategorySlug(p, activeCategories);
-        const catDef = activeCategories.find((c) => c.slug === catSlug);
+        const catDef = categoryBySlugMap.get(catSlug);
         return [
           p.titleFa,
           p.titleEn,
@@ -305,7 +337,15 @@ export default function DecorGateway({
         ].some((val) => val?.toLocaleLowerCase().includes(q));
       });
     });
-  }, [allActiveBrands, allStoresSearch, selectedModalStoreCat, visibleProducts, activeCategories]);
+  }, [
+    allActiveBrands,
+    debouncedAllStoresSearch,
+    selectedModalStoreCat,
+    productsBySellerIdMap,
+    productsBySellerNameMap,
+    activeCategories,
+    categoryBySlugMap,
+  ]);
 
   const showCategoriesSection = loading || nonEmptyCategories.length > 0;
   const showBrandsSection = loading || brands.length > 0 || search.trim().length > 0;

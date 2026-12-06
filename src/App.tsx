@@ -7,7 +7,7 @@ import React, { Suspense, lazy, useState, useMemo, useEffect, useRef } from 'rea
 import { Category, Language } from './types';
 import SEO from './components/SEO';
 import Gateway from './components/Gateway';
-import { useAuth } from './contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from './contexts/AuthContext';
 import { createSlug } from './utils/seo';
 import { productPath, productIdFromPath, storePath, resolveProductPath, resolveStorePath } from './utils/productPath';
 import { resolveBaseType, resolveCategoryDef, getEffectiveProductCategorySlug, CORE_BASE_TYPES } from './utils/productCategories';
@@ -44,7 +44,19 @@ type StaticPageRoute = 'about' | 'contact' | 'blog' | 'terms' | 'privacy' | 'ret
 type NotFoundReason = 'page' | 'product' | 'store' | 'category' | 'article';
 
 export default function App() {
-  const { isAuthModalOpen, openAuthModal, closeAuthModal, authModalNotice, products, allProducts, user, selectBrand, clearBrandFilter, brandFilter, allUserProfiles, loading, categories } = useAuth();
+  const {
+    products,
+    allProducts,
+    productByIdMap,
+    suspendedSellerIdsSet: suspendedSellerIds,
+    selectBrand,
+    clearBrandFilter,
+    brandFilter,
+    allUserProfiles,
+    categories,
+  } = useCatalog();
+  const { user, loading } = useAuthSession();
+  const { isAuthModalOpen, openAuthModal, closeAuthModal, authModalNotice } = useAuthModal();
   const toolCategories = ['rug-expo', 'premade-decor', 'final-selection-test'];
   const isCatalogSlug = (seg: string) =>
     !toolCategories.includes(seg) &&
@@ -57,10 +69,6 @@ export default function App() {
   const productPathFor = (product: any) => productPath(product, allUserProfiles, allProducts);
   const isAdmin = user?.role === 'admin';
   const isSeller = user?.role === 'seller';
-  const suspendedSellerIds = useMemo(
-    () => new Set(allUserProfiles.filter((profile) => profile.role === 'seller' && profile.isSuspended).map((profile) => profile.uid)),
-    [allUserProfiles]
-  );
   const publicProducts = useMemo(
     () => allProducts.filter((product) => isProductPubliclyVisible(product, suspendedSellerIds)),
     [allProducts, suspendedSellerIds]
@@ -149,8 +157,7 @@ export default function App() {
       const customEvent = event as CustomEvent<{ productId?: string }>;
       const targetId = customEvent.detail?.productId;
       if (!targetId) return;
-      const pool = allProducts.length ? allProducts : products;
-      const candidate = pool.find((item) => item.id === targetId);
+      const candidate = productByIdMap.get(targetId) || products.find((item) => item.id === targetId);
       if (candidate && canViewProduct(candidate)) {
         setShowAccount(false);
         setShowGateway(false);

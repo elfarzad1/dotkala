@@ -208,7 +208,100 @@ export const INITIAL_MAGAZINE_ARTICLES: MagazineArticle[] = [
   }
 ];
 
+export interface AuthSessionContextType {
+  user: UserProfile | null;
+  loading: boolean;
+  isPreviewMode: boolean;
+  hasPassword: boolean;
+  adminEmailLocked: boolean;
+  favorites: string[];
+  favoriteIdSet: Set<string>;
+  toggleFavorite: (productId: string) => Promise<void>;
+  updateSellerProfile: AuthContextType['updateSellerProfile'];
+  signIn: AuthContextType['signIn'];
+  signUp: AuthContextType['signUp'];
+  verifyEmailActivation: AuthContextType['verifyEmailActivation'];
+  resendEmailActivation: AuthContextType['resendEmailActivation'];
+  requestMobileOtp: AuthContextType['requestMobileOtp'];
+  verifyMobileOtp: AuthContextType['verifyMobileOtp'];
+  requestEmailVerification: AuthContextType['requestEmailVerification'];
+  verifyEmailVerification: AuthContextType['verifyEmailVerification'];
+  requestEmailChange: AuthContextType['requestEmailChange'];
+  verifyEmailChange: AuthContextType['verifyEmailChange'];
+  requestPasswordChangeCode: AuthContextType['requestPasswordChangeCode'];
+  verifyPasswordChangeCode: AuthContextType['verifyPasswordChangeCode'];
+  requestPasswordRecovery: AuthContextType['requestPasswordRecovery'];
+  verifyPasswordRecovery: AuthContextType['verifyPasswordRecovery'];
+  signOut: AuthContextType['signOut'];
+}
+
+export interface AuthModalContextType {
+  isAuthModalOpen: boolean;
+  authModalNotice: string | null;
+  openAuthModal: (notice?: string | null) => void;
+  closeAuthModal: () => void;
+}
+
+export interface ServerStatusContextType {
+  serverStatus: 'connected' | 'error' | 'checking' | 'offline';
+  serverLatency: number | null;
+  checkServerConnection: () => Promise<boolean>;
+}
+
+export interface CatalogContextType {
+  products: ProductItem[];
+  allProducts: ProductItem[];
+  productByIdMap: Map<string, ProductItem>;
+  sellerByUidMap: Map<string, UserProfile>;
+  suspendedSellerIdsSet: Set<string>;
+  categories: CategoryDefinition[];
+  activeCategories: CategoryDefinition[];
+  createCategory: AuthContextType['createCategory'];
+  updateCategory: AuthContextType['updateCategory'];
+  deleteCategory: AuthContextType['deleteCategory'];
+  storeCollections: StoreCollection[];
+  createStoreCollection: AuthContextType['createStoreCollection'];
+  updateStoreCollection: AuthContextType['updateStoreCollection'];
+  deleteStoreCollection: AuthContextType['deleteStoreCollection'];
+  heroSlides: HeroSlide[];
+  activeHeroSlides: HeroSlide[];
+  createHeroSlide: AuthContextType['createHeroSlide'];
+  updateHeroSlide: AuthContextType['updateHeroSlide'];
+  deleteHeroSlide: AuthContextType['deleteHeroSlide'];
+  brandFilter: string | null;
+  clearBrandFilter: () => void;
+  selectBrand: (brandName: string) => void;
+  allUserProfiles: UserProfile[];
+  addProduct: AuthContextType['addProduct'];
+  approveProduct: AuthContextType['approveProduct'];
+  rejectProduct: AuthContextType['rejectProduct'];
+  resubmitProduct: AuthContextType['resubmitProduct'];
+  deleteProduct: AuthContextType['deleteProduct'];
+  updateProduct: AuthContextType['updateProduct'];
+  refreshProducts: () => Promise<void>;
+  fetchUsers: AuthContextType['fetchUsers'];
+  updateUserRole: AuthContextType['updateUserRole'];
+  updateUserProfileAdmin: AuthContextType['updateUserProfileAdmin'];
+}
+
+export interface EngagementContextType {
+  interactions: UserInteraction[];
+  trackInteraction: AuthContextType['trackInteraction'];
+  getRecommendations: () => ProductItem[];
+  loadInteractions: (force?: boolean) => Promise<void>;
+  magazineArticles: MagazineArticle[];
+  refreshMagazineArticles: () => Promise<void>;
+  addMagazineArticle: (article: MagazineArticle) => void;
+  deleteMagazineArticle: (articleId: string) => void;
+  generateAiArticle: AuthContextType['generateAiArticle'];
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const AuthSessionContext = createContext<AuthSessionContextType | undefined>(undefined);
+const AuthModalContext = createContext<AuthModalContextType | undefined>(undefined);
+const ServerStatusContext = createContext<ServerStatusContextType | undefined>(undefined);
+const CatalogContext = createContext<CatalogContextType | undefined>(undefined);
+const EngagementContext = createContext<EngagementContextType | undefined>(undefined);
 
 // Safe helper for setting localStorage items without crashing on QuotaExceededError
 export const safeLocalStorageSet = (key: string, value: string) => {
@@ -924,6 +1017,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return user ? user.favorites : guestFavorites;
   }, [user, guestFavorites]);
 
+  const favoriteIdSet = useMemo(() => new Set(favorites), [favorites]);
+
   // Load public partner store profiles ONLY (non-PII view)
   const loadAllUserProfiles = useCallback(async (_previewMode: boolean, knownProducts?: ProductItem[]) => {
     let list: UserProfile[] = [];
@@ -978,6 +1073,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const data = await response.json();
     productScopeRef.current = _activeProfile?.role === 'admin' ? 'admin' : _activeProfile?.role === 'seller' ? `seller:${_activeProfile.uid}` : 'public';
     setRawProducts(data.products.map(mapDbToProductItem));
+    if (_activeProfile?.role === 'admin') {
+      void fetch('/api/local-hero', { credentials: 'same-origin' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((heroData) => {
+          if (heroData && Array.isArray(heroData.slides)) {
+            setHeroSlides(heroData.slides.map(mapDbToHeroSlide));
+          }
+        })
+        .catch(() => {});
+    }
   }, [setRawProducts]);
 
   const refreshProducts = useCallback(async () => {
@@ -1070,26 +1175,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setBrandFilter(brandName);
   }, []);
 
-  const matchesBrand = useCallback((product: ProductItem, filter: string) => {
-    if (!filter) return true;
-    const cleanFilter = filter.toLowerCase().trim();
+  const matchedBrandProfile = useMemo(() => {
+    if (!brandFilter || allUserProfiles.length === 0) return null;
+    const cleanFilter = brandFilter.toLowerCase().trim();
     const slugFilter = createSlug(cleanFilter);
     const compactFilter = cleanFilter.replace(/[\s_-]+/g, '');
-
-    const sName = (product.sellerName || '').toLowerCase().trim();
-    const sNameEn = (product.sellerNameEn || '').toLowerCase().trim();
-    const sId = (product.sellerId || '').toLowerCase().trim();
-
-    // 1. Direct match on product seller properties
-    if (sId && sId === cleanFilter) return true;
-    if (sName === cleanFilter || (sNameEn && sNameEn === cleanFilter)) return true;
-    if (createSlug(sName) === slugFilter || (sNameEn && createSlug(sNameEn) === slugFilter)) return true;
-    if (sName.replace(/[\s_-]+/g, '') === compactFilter || (sNameEn && sNameEn.replace(/[\s_-]+/g, '') === compactFilter)) return true;
-    if (compactFilter.length > 2 && (sName.replace(/[\s_-]+/g, '').includes(compactFilter) || compactFilter.includes(sName.replace(/[\s_-]+/g, '')))) return true;
-
-    // 2. Cross-reference through allUserProfiles if available
-    if (allUserProfiles && allUserProfiles.length > 0) {
-      const profile = allUserProfiles.find(u => {
+    return (
+      allUserProfiles.find((u) => {
         const uName = (u.displayName || '').toLowerCase().trim();
         const uNameEn = (u.displayNameEn || '').toLowerCase().trim();
         const uId = (u.uid || '').toLowerCase().trim();
@@ -1102,26 +1194,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           uName.replace(/[\s_-]+/g, '') === compactFilter ||
           (uNameEn && uNameEn.replace(/[\s_-]+/g, '') === compactFilter)
         );
-      });
+      }) || null
+    );
+  }, [brandFilter, allUserProfiles]);
 
-      if (profile) {
-        if (product.sellerId && product.sellerId === profile.uid) return true;
-        const profName = (profile.displayName || '').toLowerCase().trim();
-        const profNameEn = (profile.displayNameEn || '').toLowerCase().trim();
-        if (sName === profName || (profNameEn && sNameEn === profNameEn)) return true;
-        if (createSlug(sName) === createSlug(profName) || (profNameEn && sNameEn && createSlug(sNameEn) === createSlug(profNameEn))) return true;
-      }
+  const matchesBrand = useCallback((product: ProductItem, filter: string) => {
+    if (!filter) return true;
+    const cleanFilter = filter.toLowerCase().trim();
+    const slugFilter = createSlug(cleanFilter);
+    const compactFilter = cleanFilter.replace(/[\s_-]+/g, '');
+
+    const sName = (product.sellerName || '').toLowerCase().trim();
+    const sNameEn = (product.sellerNameEn || '').toLowerCase().trim();
+    const sId = (product.sellerId || '').toLowerCase().trim();
+    const sNameCompact = sName.replace(/[\s_-]+/g, '');
+    const sNameEnCompact = sNameEn.replace(/[\s_-]+/g, '');
+
+    // 1. Direct match on product seller properties
+    if (sId && sId === cleanFilter) return true;
+    if (sName === cleanFilter || (sNameEn && sNameEn === cleanFilter)) return true;
+    if (createSlug(sName) === slugFilter || (sNameEn && createSlug(sNameEn) === slugFilter)) return true;
+    if (sNameCompact === compactFilter || (sNameEn && sNameEnCompact === compactFilter)) return true;
+    if (compactFilter.length > 2 && (sNameCompact.includes(compactFilter) || compactFilter.includes(sNameCompact))) return true;
+
+    // 2. O(1) lookup against pre-resolved brand profile
+    if (matchedBrandProfile) {
+      if (product.sellerId && product.sellerId === matchedBrandProfile.uid) return true;
+      const profName = (matchedBrandProfile.displayName || '').toLowerCase().trim();
+      const profNameEn = (matchedBrandProfile.displayNameEn || '').toLowerCase().trim();
+      if (sName === profName || (profNameEn && sNameEn === profNameEn)) return true;
+      if (createSlug(sName) === createSlug(profName) || (profNameEn && sNameEn && createSlug(sNameEn) === createSlug(profNameEn))) return true;
     }
 
     return false;
+  }, [matchedBrandProfile]);
+
+  const suspendedSellerIdsSet = useMemo(
+    () => new Set<string>(allUserProfiles.filter(u => u.role === 'seller' && u.isSuspended).map(u => String(u.uid))),
+    [allUserProfiles]
+  );
+
+  const sellerByUidMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of allUserProfiles) {
+      if (u.uid) map.set(u.uid, u);
+    }
+    return map;
   }, [allUserProfiles]);
 
+  const productByIdMap = useMemo(() => {
+    const map = new Map<string, ProductItem>();
+    for (const p of rawProducts) {
+      if (p.id) map.set(p.id, p);
+    }
+    return map;
+  }, [rawProducts]);
+
   const publicRawProducts = useMemo(() => {
-    const suspendedSellerIds = new Set<string>(
-      allUserProfiles.filter(u => u.role === 'seller' && u.isSuspended).map(u => String(u.uid))
-    );
-    return rawProducts.filter(p => isProductPubliclyVisible(p, suspendedSellerIds));
-  }, [rawProducts, allUserProfiles]);
+    return rawProducts.filter(p => isProductPubliclyVisible(p, suspendedSellerIdsSet));
+  }, [rawProducts, suspendedSellerIdsSet]);
 
   const products = useMemo(() => {
     if (!brandFilter) return publicRawProducts;
@@ -2987,7 +3118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (user && user.favorites.length > 0) {
       user.favorites.forEach(favId => {
-        const favProd = products.find(p => p.id === favId);
+        const favProd = productByIdMap.get(favId);
         if (favProd) {
           favProd.tags.forEach(tag => {
             tagWeights[tag] = (tagWeights[tag] || 0) + 10;
@@ -2997,6 +3128,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
 
+    const userFavSet = user ? new Set(user.favorites) : null;
+    const nowTs = Date.now();
     const scoredProducts = products.map(product => {
       let score = 0;
 
@@ -3010,11 +3143,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         score += categoryWeights[product.category];
       }
 
-      const ageInDays = (Date.now() - product.createdAt) / (1000 * 60 * 60 * 24);
+      const ageInDays = (nowTs - product.createdAt) / (1000 * 60 * 60 * 24);
       const recencyBonus = Math.max(0, 10 - ageInDays) * 0.5;
       score += recencyBonus;
 
-      if (user && user.favorites.includes(product.id)) {
+      if (userFavSet?.has(product.id)) {
         score -= 20;
       }
 
@@ -3025,82 +3158,286 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .sort((a, b) => b.score - a.score)
       .map(item => item.product)
       .slice(0, 6);
-  }, [products, interactions, user]);
+  }, [products, productByIdMap, interactions, user]);
+
+  // Keep referentially permanent wrappers for async handlers so slice context memos never re-render consumers unnecessarily
+  const actionsImplRef = useRef({
+    checkServerConnection,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    createStoreCollection,
+    updateStoreCollection,
+    deleteStoreCollection,
+    createHeroSlide,
+    updateHeroSlide,
+    deleteHeroSlide,
+    clearBrandFilter,
+    selectBrand,
+    updateSellerProfile,
+    signIn,
+    signUp,
+    verifyEmailActivation,
+    resendEmailActivation,
+    requestMobileOtp,
+    verifyMobileOtp,
+    requestEmailVerification,
+    verifyEmailVerification,
+    requestEmailChange,
+    verifyEmailChange,
+    requestPasswordChangeCode,
+    verifyPasswordChangeCode,
+    requestPasswordRecovery,
+    verifyPasswordRecovery,
+    signOut,
+    openAuthModal,
+    closeAuthModal,
+    toggleFavorite,
+    addProduct,
+    approveProduct,
+    rejectProduct,
+    resubmitProduct,
+    deleteProduct,
+    updateProduct,
+    trackInteraction,
+    getRecommendations,
+    fetchUsers,
+    updateUserRole,
+    updateUserProfileAdmin,
+    loadInteractions,
+    refreshProducts,
+    refreshMagazineArticles,
+    addMagazineArticle,
+    deleteMagazineArticle,
+    generateAiArticle,
+  });
+
+  actionsImplRef.current = {
+    checkServerConnection,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    createStoreCollection,
+    updateStoreCollection,
+    deleteStoreCollection,
+    createHeroSlide,
+    updateHeroSlide,
+    deleteHeroSlide,
+    clearBrandFilter,
+    selectBrand,
+    updateSellerProfile,
+    signIn,
+    signUp,
+    verifyEmailActivation,
+    resendEmailActivation,
+    requestMobileOtp,
+    verifyMobileOtp,
+    requestEmailVerification,
+    verifyEmailVerification,
+    requestEmailChange,
+    verifyEmailChange,
+    requestPasswordChangeCode,
+    verifyPasswordChangeCode,
+    requestPasswordRecovery,
+    verifyPasswordRecovery,
+    signOut,
+    openAuthModal,
+    closeAuthModal,
+    toggleFavorite,
+    addProduct,
+    approveProduct,
+    rejectProduct,
+    resubmitProduct,
+    deleteProduct,
+    updateProduct,
+    trackInteraction,
+    getRecommendations,
+    fetchUsers,
+    updateUserRole,
+    updateUserProfileAdmin,
+    loadInteractions,
+    refreshProducts,
+    refreshMagazineArticles,
+    addMagazineArticle,
+    deleteMagazineArticle,
+    generateAiArticle,
+  };
+
+  const stableActions = useMemo(() => ({
+    checkServerConnection: () => actionsImplRef.current.checkServerConnection(),
+    createCategory: (...args: Parameters<AuthContextType['createCategory']>) => actionsImplRef.current.createCategory(...args),
+    updateCategory: (...args: Parameters<AuthContextType['updateCategory']>) => actionsImplRef.current.updateCategory(...args),
+    deleteCategory: (...args: Parameters<AuthContextType['deleteCategory']>) => actionsImplRef.current.deleteCategory(...args),
+    createStoreCollection: (...args: Parameters<AuthContextType['createStoreCollection']>) => actionsImplRef.current.createStoreCollection(...args),
+    updateStoreCollection: (...args: Parameters<AuthContextType['updateStoreCollection']>) => actionsImplRef.current.updateStoreCollection(...args),
+    deleteStoreCollection: (...args: Parameters<AuthContextType['deleteStoreCollection']>) => actionsImplRef.current.deleteStoreCollection(...args),
+    createHeroSlide: (...args: Parameters<AuthContextType['createHeroSlide']>) => actionsImplRef.current.createHeroSlide(...args),
+    updateHeroSlide: (...args: Parameters<AuthContextType['updateHeroSlide']>) => actionsImplRef.current.updateHeroSlide(...args),
+    deleteHeroSlide: (...args: Parameters<AuthContextType['deleteHeroSlide']>) => actionsImplRef.current.deleteHeroSlide(...args),
+    clearBrandFilter: () => actionsImplRef.current.clearBrandFilter(),
+    selectBrand: (...args: Parameters<AuthContextType['selectBrand']>) => actionsImplRef.current.selectBrand(...args),
+    updateSellerProfile: (...args: Parameters<AuthContextType['updateSellerProfile']>) => actionsImplRef.current.updateSellerProfile(...args),
+    signIn: (...args: Parameters<AuthContextType['signIn']>) => actionsImplRef.current.signIn(...args),
+    signUp: (...args: Parameters<AuthContextType['signUp']>) => actionsImplRef.current.signUp(...args),
+    verifyEmailActivation: (...args: Parameters<AuthContextType['verifyEmailActivation']>) => actionsImplRef.current.verifyEmailActivation(...args),
+    resendEmailActivation: (...args: Parameters<AuthContextType['resendEmailActivation']>) => actionsImplRef.current.resendEmailActivation(...args),
+    requestMobileOtp: (...args: Parameters<AuthContextType['requestMobileOtp']>) => actionsImplRef.current.requestMobileOtp(...args),
+    verifyMobileOtp: (...args: Parameters<AuthContextType['verifyMobileOtp']>) => actionsImplRef.current.verifyMobileOtp(...args),
+    requestEmailVerification: () => actionsImplRef.current.requestEmailVerification(),
+    verifyEmailVerification: (...args: Parameters<AuthContextType['verifyEmailVerification']>) => actionsImplRef.current.verifyEmailVerification(...args),
+    requestEmailChange: (...args: Parameters<AuthContextType['requestEmailChange']>) => actionsImplRef.current.requestEmailChange(...args),
+    verifyEmailChange: (...args: Parameters<AuthContextType['verifyEmailChange']>) => actionsImplRef.current.verifyEmailChange(...args),
+    requestPasswordChangeCode: (...args: Parameters<AuthContextType['requestPasswordChangeCode']>) => actionsImplRef.current.requestPasswordChangeCode(...args),
+    verifyPasswordChangeCode: (...args: Parameters<AuthContextType['verifyPasswordChangeCode']>) => actionsImplRef.current.verifyPasswordChangeCode(...args),
+    requestPasswordRecovery: (...args: Parameters<AuthContextType['requestPasswordRecovery']>) => actionsImplRef.current.requestPasswordRecovery(...args),
+    verifyPasswordRecovery: (...args: Parameters<AuthContextType['verifyPasswordRecovery']>) => actionsImplRef.current.verifyPasswordRecovery(...args),
+    signOut: () => actionsImplRef.current.signOut(),
+    openAuthModal: (...args: Parameters<AuthContextType['openAuthModal']>) => actionsImplRef.current.openAuthModal(...args),
+    closeAuthModal: () => actionsImplRef.current.closeAuthModal(),
+    toggleFavorite: (...args: Parameters<AuthContextType['toggleFavorite']>) => actionsImplRef.current.toggleFavorite(...args),
+    addProduct: (...args: Parameters<AuthContextType['addProduct']>) => actionsImplRef.current.addProduct(...args),
+    approveProduct: (...args: Parameters<AuthContextType['approveProduct']>) => actionsImplRef.current.approveProduct(...args),
+    rejectProduct: (...args: Parameters<AuthContextType['rejectProduct']>) => actionsImplRef.current.rejectProduct(...args),
+    resubmitProduct: (...args: Parameters<AuthContextType['resubmitProduct']>) => actionsImplRef.current.resubmitProduct(...args),
+    deleteProduct: (...args: Parameters<AuthContextType['deleteProduct']>) => actionsImplRef.current.deleteProduct(...args),
+    updateProduct: (...args: Parameters<AuthContextType['updateProduct']>) => actionsImplRef.current.updateProduct(...args),
+    trackInteraction: (...args: Parameters<AuthContextType['trackInteraction']>) => actionsImplRef.current.trackInteraction(...args),
+    getRecommendations: () => actionsImplRef.current.getRecommendations(),
+    fetchUsers: () => actionsImplRef.current.fetchUsers(),
+    updateUserRole: (...args: Parameters<AuthContextType['updateUserRole']>) => actionsImplRef.current.updateUserRole(...args),
+    updateUserProfileAdmin: (...args: Parameters<AuthContextType['updateUserProfileAdmin']>) => actionsImplRef.current.updateUserProfileAdmin(...args),
+    loadInteractions: (...args: Parameters<AuthContextType['loadInteractions']>) => actionsImplRef.current.loadInteractions(...args),
+    refreshProducts: () => actionsImplRef.current.refreshProducts(),
+    refreshMagazineArticles: () => actionsImplRef.current.refreshMagazineArticles(),
+    addMagazineArticle: (...args: Parameters<AuthContextType['addMagazineArticle']>) => actionsImplRef.current.addMagazineArticle(...args),
+    deleteMagazineArticle: (...args: Parameters<AuthContextType['deleteMagazineArticle']>) => actionsImplRef.current.deleteMagazineArticle(...args),
+    generateAiArticle: (...args: Parameters<AuthContextType['generateAiArticle']>) => actionsImplRef.current.generateAiArticle(...args),
+  }), []);
+
+  const serverStatusValue = useMemo<ServerStatusContextType>(() => ({
+    serverStatus,
+    serverLatency,
+    checkServerConnection: stableActions.checkServerConnection,
+  }), [serverStatus, serverLatency, stableActions]);
+
+  const authModalValue = useMemo<AuthModalContextType>(() => ({
+    isAuthModalOpen,
+    authModalNotice,
+    openAuthModal: stableActions.openAuthModal,
+    closeAuthModal: stableActions.closeAuthModal,
+  }), [isAuthModalOpen, authModalNotice, stableActions]);
+
+  const authSessionValue = useMemo<AuthSessionContextType>(() => ({
+    user,
+    loading,
+    isPreviewMode,
+    hasPassword,
+    adminEmailLocked,
+    favorites,
+    favoriteIdSet,
+    toggleFavorite: stableActions.toggleFavorite,
+    updateSellerProfile: stableActions.updateSellerProfile,
+    signIn: stableActions.signIn,
+    signUp: stableActions.signUp,
+    verifyEmailActivation: stableActions.verifyEmailActivation,
+    resendEmailActivation: stableActions.resendEmailActivation,
+    requestMobileOtp: stableActions.requestMobileOtp,
+    verifyMobileOtp: stableActions.verifyMobileOtp,
+    requestEmailVerification: stableActions.requestEmailVerification,
+    verifyEmailVerification: stableActions.verifyEmailVerification,
+    requestEmailChange: stableActions.requestEmailChange,
+    verifyEmailChange: stableActions.verifyEmailChange,
+    requestPasswordChangeCode: stableActions.requestPasswordChangeCode,
+    verifyPasswordChangeCode: stableActions.verifyPasswordChangeCode,
+    requestPasswordRecovery: stableActions.requestPasswordRecovery,
+    verifyPasswordRecovery: stableActions.verifyPasswordRecovery,
+    signOut: stableActions.signOut,
+  }), [user, loading, isPreviewMode, hasPassword, adminEmailLocked, favorites, favoriteIdSet, stableActions]);
+
+  const catalogValue = useMemo<CatalogContextType>(() => ({
+    products,
+    allProducts: rawProducts,
+    productByIdMap,
+    sellerByUidMap,
+    suspendedSellerIdsSet,
+    categories,
+    activeCategories,
+    createCategory: stableActions.createCategory,
+    updateCategory: stableActions.updateCategory,
+    deleteCategory: stableActions.deleteCategory,
+    storeCollections,
+    createStoreCollection: stableActions.createStoreCollection,
+    updateStoreCollection: stableActions.updateStoreCollection,
+    deleteStoreCollection: stableActions.deleteStoreCollection,
+    heroSlides,
+    activeHeroSlides,
+    createHeroSlide: stableActions.createHeroSlide,
+    updateHeroSlide: stableActions.updateHeroSlide,
+    deleteHeroSlide: stableActions.deleteHeroSlide,
+    brandFilter,
+    clearBrandFilter: stableActions.clearBrandFilter,
+    selectBrand: stableActions.selectBrand,
+    allUserProfiles,
+    addProduct: stableActions.addProduct,
+    approveProduct: stableActions.approveProduct,
+    rejectProduct: stableActions.rejectProduct,
+    resubmitProduct: stableActions.resubmitProduct,
+    deleteProduct: stableActions.deleteProduct,
+    updateProduct: stableActions.updateProduct,
+    refreshProducts: stableActions.refreshProducts,
+    fetchUsers: stableActions.fetchUsers,
+    updateUserRole: stableActions.updateUserRole,
+    updateUserProfileAdmin: stableActions.updateUserProfileAdmin,
+  }), [
+    products,
+    rawProducts,
+    productByIdMap,
+    sellerByUidMap,
+    suspendedSellerIdsSet,
+    categories,
+    activeCategories,
+    storeCollections,
+    heroSlides,
+    activeHeroSlides,
+    brandFilter,
+    allUserProfiles,
+    stableActions,
+  ]);
+
+  const engagementValue = useMemo<EngagementContextType>(() => ({
+    interactions,
+    trackInteraction: stableActions.trackInteraction,
+    getRecommendations: stableActions.getRecommendations,
+    loadInteractions: stableActions.loadInteractions,
+    magazineArticles,
+    refreshMagazineArticles: stableActions.refreshMagazineArticles,
+    addMagazineArticle: stableActions.addMagazineArticle,
+    deleteMagazineArticle: stableActions.deleteMagazineArticle,
+    generateAiArticle: stableActions.generateAiArticle,
+  }), [interactions, magazineArticles, stableActions]);
+
+  const combinedAuthValue = useMemo<AuthContextType>(() => ({
+    ...authSessionValue,
+    ...authModalValue,
+    ...serverStatusValue,
+    ...catalogValue,
+    ...engagementValue,
+  }), [authSessionValue, authModalValue, serverStatusValue, catalogValue, engagementValue]);
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      loading,
-      isPreviewMode,
-      serverStatus,
-      serverLatency,
-      checkServerConnection,
-      products,
-      allProducts: rawProducts,
-      interactions,
-      categories,
-      activeCategories,
-      createCategory,
-      updateCategory,
-      deleteCategory,
-      storeCollections,
-      createStoreCollection,
-      updateStoreCollection,
-      deleteStoreCollection,
-      heroSlides,
-      activeHeroSlides,
-      createHeroSlide,
-      updateHeroSlide,
-      deleteHeroSlide,
-      brandFilter,
-      clearBrandFilter,
-      selectBrand,
-      allUserProfiles,
-      updateSellerProfile,
-      signIn,
-      signUp,
-      verifyEmailActivation,
-      resendEmailActivation,
-      requestMobileOtp,
-      verifyMobileOtp,
-      requestEmailVerification,
-      verifyEmailVerification,
-      requestEmailChange,
-      verifyEmailChange,
-      hasPassword,
-      adminEmailLocked,
-      requestPasswordChangeCode,
-      verifyPasswordChangeCode,
-      requestPasswordRecovery,
-      verifyPasswordRecovery,
-      signOut,
-      isAuthModalOpen,
-      authModalNotice,
-      openAuthModal,
-      closeAuthModal,
-      favorites,
-      toggleFavorite,
-      addProduct,
-      approveProduct,
-      rejectProduct,
-      resubmitProduct,
-      deleteProduct,
-      updateProduct,
-      trackInteraction,
-      getRecommendations,
-      fetchUsers,
-      updateUserRole,
-      updateUserProfileAdmin,
-      loadInteractions,
-      refreshProducts,
-      refreshMagazineArticles,
-      magazineArticles,
-      addMagazineArticle,
-      deleteMagazineArticle,
-      generateAiArticle
-    }}>
-      {children}
-    </AuthContext.Provider>
+    <ServerStatusContext.Provider value={serverStatusValue}>
+      <AuthModalContext.Provider value={authModalValue}>
+        <AuthSessionContext.Provider value={authSessionValue}>
+          <CatalogContext.Provider value={catalogValue}>
+            <EngagementContext.Provider value={engagementValue}>
+              <AuthContext.Provider value={combinedAuthValue}>
+                {children}
+              </AuthContext.Provider>
+            </EngagementContext.Provider>
+          </CatalogContext.Provider>
+        </AuthSessionContext.Provider>
+      </AuthModalContext.Provider>
+    </ServerStatusContext.Provider>
   );
 };
 
@@ -3114,5 +3451,45 @@ export const useAuth = () => {
 
 export const useOptionalAuth = () => {
   return useContext(AuthContext);
+};
+
+export const useAuthSession = () => {
+  const context = useContext(AuthSessionContext);
+  if (context === undefined) {
+    throw new Error('useAuthSession must be used within an AuthProvider');
+  }
+  return context;
+};
+
+export const useAuthModal = () => {
+  const context = useContext(AuthModalContext);
+  if (context === undefined) {
+    throw new Error('useAuthModal must be used within an AuthProvider');
+  }
+  return context;
+};
+
+export const useServerStatus = () => {
+  const context = useContext(ServerStatusContext);
+  if (context === undefined) {
+    throw new Error('useServerStatus must be used within an AuthProvider');
+  }
+  return context;
+};
+
+export const useCatalog = () => {
+  const context = useContext(CatalogContext);
+  if (context === undefined) {
+    throw new Error('useCatalog must be used within an AuthProvider');
+  }
+  return context;
+};
+
+export const useEngagement = () => {
+  const context = useContext(EngagementContext);
+  if (context === undefined) {
+    throw new Error('useEngagement must be used within an AuthProvider');
+  }
+  return context;
 };
 

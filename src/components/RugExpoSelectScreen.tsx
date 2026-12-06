@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Heart } from 'lucide-react';
 import { Language } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthSession, useCatalog } from '../contexts/AuthContext';
 import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import ResponsiveImage from './common/ResponsiveImage';
@@ -51,7 +51,8 @@ export default function RugExpoSelectScreen({
 }: RugExpoSelectScreenProps) {
   const isFa = language === 'fa';
   const isLight = theme === 'light';
-  const { products, brandFilter, selectBrand, clearBrandFilter, allUserProfiles, favorites, toggleFavorite } = useAuth();
+  const { products, brandFilter, selectBrand, clearBrandFilter, allUserProfiles } = useCatalog();
+  const { favorites, toggleFavorite } = useAuthSession();
   const isHeaderVisible = useScrollHeaderVisible(brandFilter);
   const [currentPage, setCurrentPage] = useState(1);
 

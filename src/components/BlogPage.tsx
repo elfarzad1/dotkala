@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { Language } from '../types';
 import { MagazineArticle } from '../types/database';
-import { useAuth } from '../contexts/AuthContext';
+import { useEngagement } from '../contexts/AuthContext';
 import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
 import SEO from './SEO';
 import NotFoundPage from './NotFoundPage';
@@ -99,7 +99,7 @@ function renderFormattedContent(content: string) {
 export default function BlogPage({ language, articleSlug, onNavigate, onOpenCart }: BlogPageProps) {
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible(articleSlug);
-  const { magazineArticles } = useAuth();
+  const { magazineArticles } = useEngagement();
 
   const [categoryFilter, setCategoryFilter] = useState<string>('همه');
   const [searchQuery, setSearchQuery] = useState<string>('');

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpLeft, Grid2X2, Search, ShoppingBag, Sparkles, Store, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { productPath, storePath } from '../utils/productPath';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { showAppToast } from './common/Toast';
 
 interface TopHeaderToolsProps {
@@ -23,10 +24,13 @@ export default function TopHeaderTools({
   onAfterNavigate,
   className = '',
 }: TopHeaderToolsProps) {
-  const { allProducts, allUserProfiles, activeCategories, user, openAuthModal } = useAuth();
+  const { allProducts, allUserProfiles, activeCategories, suspendedSellerIdsSet } = useCatalog();
+  const { user } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
   const { lines } = useCart();
 
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [desktopFocused, setDesktopFocused] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
@@ -41,12 +45,7 @@ export default function TopHeaderTools({
     [lines]
   );
 
-  const suspendedSellerIds = useMemo(
-    () => new Set(allUserProfiles.filter((p) => p.role === 'seller' && p.isSuspended).map((p) => p.uid)),
-    [allUserProfiles]
-  );
-
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = debouncedQuery.trim().toLowerCase();
 
   const matchingCategories = useMemo(() => {
     if (!normalizedQuery) return [];
@@ -78,13 +77,13 @@ export default function TopHeaderTools({
     return allProducts
       .filter(
         (p) =>
-          isProductPubliclyVisible(p, suspendedSellerIds) &&
+          isProductPubliclyVisible(p, suspendedSellerIdsSet) &&
           [p.titleFa, p.titleEn, p.sellerName, p.material, ...(p.tags || [])]
             .filter(Boolean)
             .some((v) => String(v).toLowerCase().includes(normalizedQuery))
       )
       .slice(0, 6);
-  }, [allProducts, normalizedQuery, suspendedSellerIds]);
+  }, [allProducts, normalizedQuery, suspendedSellerIdsSet]);
 
   const hasResults =
     matchingCategories.length > 0 ||

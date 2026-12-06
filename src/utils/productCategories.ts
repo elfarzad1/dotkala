@@ -215,19 +215,45 @@ export function normalizeLegacyBaseType(cat?: string | null): BaseProductType {
   return 'rug';
 }
 
+interface CategoryLookupMaps {
+  byKey: Map<string, CategoryDefinition>;
+  byBaseType: Map<BaseProductType, CategoryDefinition>;
+  first: CategoryDefinition | undefined;
+}
+
+const categoryLookupCache = new WeakMap<CategoryDefinition[], CategoryLookupMaps>();
+
+function getCategoryLookup(list: CategoryDefinition[]): CategoryLookupMaps {
+  const cached = categoryLookupCache.get(list);
+  if (cached) return cached;
+  const byKey = new Map<string, CategoryDefinition>();
+  const byBaseType = new Map<BaseProductType, CategoryDefinition>();
+  for (const cat of list) {
+    const slugKey = cat.slug.toLowerCase();
+    const idKey = cat.id.toLowerCase();
+    if (!byKey.has(slugKey)) byKey.set(slugKey, cat);
+    if (!byKey.has(idKey)) byKey.set(idKey, cat);
+    if (!byBaseType.has(cat.baseType)) byBaseType.set(cat.baseType, cat);
+  }
+  const built: CategoryLookupMaps = { byKey, byBaseType, first: list[0] };
+  categoryLookupCache.set(list, built);
+  return built;
+}
+
 export function resolveCategoryDef(
   slugOrCat: string | null | undefined,
   categories: CategoryDefinition[] = DEFAULT_CATEGORIES
 ): CategoryDefinition | undefined {
   const list = categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+  const lookup = getCategoryLookup(list);
   const raw = (slugOrCat || '').toLowerCase().trim();
-  if (!raw) return list.find(c => c.slug === 'rug') || list[0];
+  if (!raw) return lookup.byKey.get('rug') || lookup.first;
 
-  const exact = list.find(c => c.slug.toLowerCase() === raw || c.id.toLowerCase() === raw);
+  const exact = lookup.byKey.get(raw);
   if (exact) return exact;
 
   const base = normalizeLegacyBaseType(raw);
-  return list.find(c => c.slug === base) || list.find(c => c.baseType === base);
+  return lookup.byKey.get(base) || lookup.byBaseType.get(base);
 }
 
 export function resolveBaseType(
@@ -236,9 +262,8 @@ export function resolveBaseType(
 ): BaseProductType {
   const raw = (slugOrCat || '').toLowerCase().trim();
   if (!raw) return 'rug';
-  const def = (categories.length > 0 ? categories : DEFAULT_CATEGORIES).find(
-    c => c.slug.toLowerCase() === raw || c.id.toLowerCase() === raw
-  );
+  const list = categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+  const def = getCategoryLookup(list).byKey.get(raw);
   if (def) return def.baseType;
   return normalizeLegacyBaseType(raw);
 }
@@ -249,7 +274,7 @@ export function getEffectiveProductCategorySlug(
 ): string {
   const candidate = (product.categorySlug || product.category || 'rug').toLowerCase().trim();
   const list = categories.length > 0 ? categories : DEFAULT_CATEGORIES;
-  const exact = list.find(c => c.slug.toLowerCase() === candidate || c.id.toLowerCase() === candidate);
+  const exact = getCategoryLookup(list).byKey.get(candidate);
   if (exact) return exact.slug;
   return normalizeLegacyBaseType(candidate);
 }
@@ -273,7 +298,7 @@ export function doesProductMatchCategory(
     if (
       prodExplicitCustomSlug &&
       prodExplicitCustomSlug !== target &&
-      categories.some(c => c.slug.toLowerCase() === prodExplicitCustomSlug)
+      getCategoryLookup(categories).byKey.has(prodExplicitCustomSlug)
     ) {
       return false;
     }

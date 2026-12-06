@@ -32,7 +32,7 @@ import {
 import { Language } from '../types';
 import { ProductItem, UserAddress, DiscountCoupon } from '../types/database';
 import { useCart, type CartLine } from '../contexts/CartContext';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { createSlug } from '../utils/seo';
 import { showAppToast } from './common/Toast';
 import AddressMapPicker from './common/AddressMapPicker';
@@ -81,7 +81,9 @@ export default function CartPage({
   onContinueShopping,
 }: CartPageProps) {
   const { lines, setQuantity, remove, clear } = useCart();
-  const { products, allUserProfiles, loading, user, openAuthModal, categories, storeCollections, isPreviewMode, refreshProducts } = useAuth();
+  const { user, loading, isPreviewMode } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
+  const { products, productByIdMap, allUserProfiles, categories, storeCollections, refreshProducts } = useCatalog();
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible();
 
@@ -89,13 +91,13 @@ export default function CartPage({
     () =>
       lines
         .map((line) => {
-          const product = products.find((p) => p.id === line.productId);
+          const product = productByIdMap.get(line.productId);
           return { line, product };
         })
         .filter((item): item is { line: CartLine; product: ProductItem } =>
           Boolean(item.product)
         ),
-    [lines, products]
+    [lines, productByIdMap]
   );
 
   // Group cart items by effective category slug

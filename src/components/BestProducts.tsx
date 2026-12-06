@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { ProductItem, ProductType } from '../types/database';
-import { doesProductMatchCategory } from '../utils/productCategories';
+import { getEffectiveProductCategorySlug } from '../utils/productCategories';
 import { rankProducts } from '../utils/rankProducts';
 import { useReviews } from '../contexts/ReviewsContext';
-import { useAuth } from '../contexts/AuthContext';
+import { useCatalog } from '../contexts/AuthContext';
 import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import SEO from './SEO';
@@ -14,7 +14,7 @@ const PAGE_SIZE = 12;
 
 export default function BestProducts({ products, selectedCategory, onSelectCategory, onProduct, onBack, onOpenCart }: { products: ProductItem[]; selectedCategory: string | null; onSelectCategory: (category: ProductType) => void; onProduct: (product: ProductItem) => void; onBack: () => void; onOpenCart?: () => void }) {
   const { getProductRating, loadAllReviews } = useReviews();
-  const { categories, activeCategories } = useAuth();
+  const { categories, activeCategories } = useCatalog();
   const isHeaderVisible = useScrollHeaderVisible(selectedCategory);
   const [seed] = useState(() => Math.floor(Math.random() * 0x100000000));
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -23,6 +23,20 @@ export default function BestProducts({ products, selectedCategory, onSelectCateg
     const source = activeCategories.length > 0 ? activeCategories : categories;
     return source.filter(c => !selectedCategory || c.slug === selectedCategory);
   }, [activeCategories, categories, selectedCategory]);
+
+  const rankedByCategory = useMemo(() => {
+    const map = new Map<string, ProductItem[]>();
+    for (const p of ranked) {
+      const slug = getEffectiveProductCategorySlug(p, categories);
+      let list = map.get(slug);
+      if (!list) {
+        list = [];
+        map.set(slug, list);
+      }
+      list.push(p);
+    }
+    return map;
+  }, [ranked, categories]);
 
   useEffect(() => {
     loadAllReviews(true);
@@ -50,7 +64,7 @@ export default function BestProducts({ products, selectedCategory, onSelectCateg
     <main className="mx-auto max-w-6xl px-5 pt-8">
       <h1 className="text-3xl font-black">محصولات با بالاترین امتیاز</h1>
       {displayCategories.map(category => {
-        const items = ranked.filter(p => doesProductMatchCategory(p, category.slug, categories));
+        const items = rankedByCategory.get(category.slug) || [];
         return <section key={category.slug} className="mt-10">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold">{category.nameFa}</h2>

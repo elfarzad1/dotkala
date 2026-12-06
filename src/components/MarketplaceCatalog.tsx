@@ -17,9 +17,10 @@ import {
   Store,
   X,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
 import { storePath } from '../utils/productPath';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { Category, Language } from '../types';
 import { CategoryFilterKey, ProductItem, UserProfile } from '../types/database';
 import {
@@ -116,28 +117,25 @@ export default function MarketplaceCatalog({
   storefront,
   onOpenTool,
 }: MarketplaceCatalogProps) {
+  const { favorites, favoriteIdSet, toggleFavorite } = useAuthSession();
   const {
     allUserProfiles,
+    suspendedSellerIdsSet,
     brandFilter,
     clearBrandFilter,
-    favorites,
-    toggleFavorite,
     categories,
     activeCategories,
     storeCollections: authStoreCollections,
-  } = useAuth();
+  } = useCatalog();
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible(storefront?.uid || category);
-  const suspendedSellerIds = useMemo(
-    () => new Set(allUserProfiles.filter(profile => profile.role === 'seller' && profile.isSuspended).map(profile => profile.uid)),
-    [allUserProfiles]
-  );
   const approvedProducts = useMemo(
-    () => products.filter(p => isProductPubliclyVisible(p, suspendedSellerIds)),
-    [products, suspendedSellerIds]
+    () => products.filter(p => isProductPubliclyVisible(p, suspendedSellerIdsSet)),
+    [products, suspendedSellerIdsSet]
   );
 
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 160);
   const [sort, setSort] = useState('newest');
   const [page, setPage] = useState(1);
   const [reviewProduct, setReviewProduct] = useState<ProductItem | null>(null);
@@ -168,7 +166,7 @@ export default function MarketplaceCatalog({
   const catalogSectionRef = useRef<HTMLDivElement | null>(null);
   const collectionsSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // Extract collections from official store_collections (for storefronts) + legacy tags fallback
+  // Extract collections from official store_collections + legacy tags fallback in O(N + C)
   const storeCollections = useMemo<CollectionInfo[]>(() => {
     const map = new Map<string, CollectionInfo>();
 
@@ -178,29 +176,80 @@ export default function MarketplaceCatalog({
           .sort((a, b) => a.sortOrder - b.sortOrder)
       : authStoreCollections;
 
+    const officialById = new Set(sellerOfficialCollections.map(c => c.id));
+    const officialNamesLower = new Set(
+      sellerOfficialCollections.flatMap(c => [c.nameFa.toLowerCase(), (c.nameEn || '').toLowerCase()].filter(Boolean))
+    );
+
+    const byCollectionId = new Map<string, ProductItem[]>();
+    const byCollectionTag = new Map<string, ProductItem[]>();
+    const effectivePriceById = new Map<string, number>();
+
+    for (const p of approvedProducts) {
+      effectivePriceById.set(p.id, resolveEffectiveDiscount(p, authStoreCollections).finalPrice || 0);
+      if (p.collectionId) {
+        const list = byCollectionId.get(p.collectionId) || [];
+        list.push(p);
+        byCollectionId.set(p.collectionId, list);
+      }
+      if (Array.isArray(p.tags)) {
+        for (const tag of p.tags) {
+          if (tag.toLowerCase().startsWith('collection:')) {
+            const key = tag.slice('collection:'.length).trim().toLowerCase();
+            if (!key) continue;
+            const list = byCollectionTag.get(key) || [];
+            list.push(p);
+            byCollectionTag.set(key, list);
+          }
+        }
+      }
+    }
+
     for (const col of sellerOfficialCollections) {
-      const colProducts = approvedProducts.filter(
-        p =>
-          p.collectionId === col.id ||
-          (p.tags || []).some(
-            t =>
-              t.toLowerCase() === `collection:${col.nameFa.toLowerCase()}` ||
-              (col.nameEn && t.toLowerCase() === `collection:${col.nameEn.toLowerCase()}`)
-          )
-      );
+      const seen = new Set<string>();
+      const colProducts: ProductItem[] = [];
+      for (const p of byCollectionId.get(col.id) || []) {
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          colProducts.push(p);
+        }
+      }
+      for (const p of byCollectionTag.get(col.nameFa.toLowerCase()) || []) {
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          colProducts.push(p);
+        }
+      }
+      if (col.nameEn) {
+        for (const p of byCollectionTag.get(col.nameEn.toLowerCase()) || []) {
+          if (!seen.has(p.id)) {
+            seen.add(p.id);
+            colProducts.push(p);
+          }
+        }
+      }
+
       if (colProducts.length > 0 || storefront) {
         const title = isFa ? col.nameFa : col.nameEn || col.nameFa;
-        const prices = colProducts
-          .map(i => resolveEffectiveDiscount(i, authStoreCollections).finalPrice || 0)
-          .filter(p => p > 0);
+        const prices: number[] = [];
+        const previewImages: string[] = [];
+        const materialsSet = new Set<string>();
+        const productIds: string[] = [];
+        for (const item of colProducts) {
+          productIds.push(item.id);
+          const pr = effectivePriceById.get(item.id) || 0;
+          if (pr > 0) prices.push(pr);
+          if (item.imageUrl && previewImages.length < 3) previewImages.push(item.imageUrl);
+          if (item.material) materialsSet.add(item.material);
+        }
         const colPct = normalizeDiscountPercent(col.discountPercent);
         const colActive = colPct > 0 && isDiscountWindowActive(colPct, col.discountStartsAt, col.discountEndsAt);
         map.set(title, {
           title,
-          productIds: colProducts.map(p => p.id),
+          productIds,
           count: colProducts.length,
-          previewImages: colProducts.map(i => i.imageUrl).filter(Boolean).slice(0, 3),
-          materials: Array.from(new Set(colProducts.map(p => p.material).filter(Boolean))),
+          previewImages,
+          materials: Array.from(materialsSet),
           minPrice: prices.length > 0 ? Math.min(...prices) : undefined,
           maxPrice: prices.length > 0 ? Math.max(...prices) : undefined,
           activeDiscountPercent: colActive ? colPct : undefined,
@@ -208,12 +257,8 @@ export default function MarketplaceCatalog({
       }
     }
 
-    const officialNamesLower = new Set(
-      sellerOfficialCollections.flatMap(c => [c.nameFa.toLowerCase(), (c.nameEn || '').toLowerCase()].filter(Boolean))
-    );
-
     for (const product of approvedProducts) {
-      if (product.collectionId && sellerOfficialCollections.some(c => c.id === product.collectionId)) {
+      if (product.collectionId && officialById.has(product.collectionId)) {
         continue;
       }
       const colTags = (product.tags || [])
@@ -221,7 +266,7 @@ export default function MarketplaceCatalog({
         .map(tag => tag.slice('collection:'.length).trim())
         .filter(col => Boolean(col) && !officialNamesLower.has(col.toLowerCase()));
 
-      const effectiveItemPrice = resolveEffectiveDiscount(product, authStoreCollections).finalPrice;
+      const effectiveItemPrice = effectivePriceById.get(product.id) || 0;
 
       for (const col of colTags) {
         const existing: CollectionInfo = map.get(col) || {
@@ -239,7 +284,7 @@ export default function MarketplaceCatalog({
         if (product.material && !existing.materials.includes(product.material)) {
           existing.materials.push(product.material);
         }
-        if (effectiveItemPrice != null && effectiveItemPrice > 0) {
+        if (effectiveItemPrice > 0) {
           existing.minPrice = existing.minPrice ? Math.min(existing.minPrice, effectiveItemPrice) : effectiveItemPrice;
           existing.maxPrice = existing.maxPrice ? Math.max(existing.maxPrice, effectiveItemPrice) : effectiveItemPrice;
         }
@@ -259,7 +304,7 @@ export default function MarketplaceCatalog({
       for (const [matName, items] of byMaterial.entries()) {
         const title = isFa ? `کالکشن آثار ${matName}` : `${matName} Collection`;
         const prices = items
-          .map(i => resolveEffectiveDiscount(i, authStoreCollections).finalPrice || 0)
+          .map(i => effectivePriceById.get(i.id) || 0)
           .filter(p => p > 0);
         map.set(title, {
           title,
@@ -323,22 +368,39 @@ export default function MarketplaceCatalog({
       .slice(0, 6);
   }, [approvedProducts, authStoreCollections]);
 
+  const selectedSellerIdSet = useMemo(() => new Set(selectedSellers), [selectedSellers]);
+  const selectedCollectionProductIdSet = useMemo(() => {
+    if (!collection) return null;
+    const matched = storeCollections.find(item => item.title === collection);
+    return new Set(matched?.productIds || []);
+  }, [collection, storeCollections]);
+  const selectionIdSet = useMemo(
+    () => new Set((selection?.products || []).map(item => item.id)),
+    [selection?.products]
+  );
+
   // Filtered products list
   const filtered = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
+    const query = debouncedSearch.trim().toLocaleLowerCase();
+    const minW = minWidth ? Number(minWidth) : null;
+    const minH = minHeight ? Number(minHeight) : null;
+    const colorLower = selectedColor.toLowerCase();
+    const materialLower = selectedMaterial.toLowerCase();
+    const hashtagLower = selectedHashtag.replace(/^#/, '').toLowerCase();
+
     const result = approvedProducts.filter(product => {
       const categoryMatches = storefront && !storeCategory
         ? true
         : doesProductMatchCategory(product, String(storeCategory || category), categories);
-      const brandMatches = storefront || selectedSellers.length === 0 || selectedSellers.includes(product.sellerId);
+      const brandMatches = storefront || selectedSellerIdSet.size === 0 || selectedSellerIdSet.has(product.sellerId);
       const searchMatches = !query || [product.titleFa, product.titleEn, product.sellerName, product.sellerNameEn, product.material, ...(product.tags || [])].some(value => value?.toLocaleLowerCase().includes(query));
-      const description = [product.titleFa, product.titleEn, product.material, ...(product.tags || [])].join(' ').toLowerCase().replace(/[‌\s-]/g, '');
+      const description = weave ? [product.titleFa, product.titleEn, product.material, ...(product.tags || [])].join(' ').toLowerCase().replace(/[‌\s-]/g, '') : '';
       const weaveMatches = !weave || (weave === 'hand' ? /دستباف|handmade|handwoven/.test(description) : /ماشینی|machine/.test(description));
-      const colorMatches = !selectedColor || (product.color || '').toLowerCase() === selectedColor.toLowerCase();
-      const materialMatches = !selectedMaterial || (product.material || '').toLowerCase() === selectedMaterial.toLowerCase();
-      const hashtagMatches = !selectedHashtag || (product.tags || []).some(t => t.replace(/^#/, '').toLowerCase() === selectedHashtag.replace(/^#/, '').toLowerCase());
-      const sizeMatches = (!minWidth || (product.width != null && product.width >= Number(minWidth))) && (!minHeight || (product.height != null && product.height >= Number(minHeight)));
-      const collectionMatches = !collection || storeCollections.find(item => item.title === collection)?.productIds.includes(product.id);
+      const colorMatches = !colorLower || (product.color || '').toLowerCase() === colorLower;
+      const materialMatches = !materialLower || (product.material || '').toLowerCase() === materialLower;
+      const hashtagMatches = !hashtagLower || (product.tags || []).some(t => t.replace(/^#/, '').toLowerCase() === hashtagLower);
+      const sizeMatches = (minW == null || (product.width != null && product.width >= minW)) && (minH == null || (product.height != null && product.height >= minH));
+      const collectionMatches = !selectedCollectionProductIdSet || selectedCollectionProductIdSet.has(product.id);
       return categoryMatches && brandMatches && searchMatches && weaveMatches && colorMatches && materialMatches && hashtagMatches && sizeMatches && collectionMatches;
     });
 
@@ -351,11 +413,11 @@ export default function MarketplaceCatalog({
       }
       return second.createdAt - first.createdAt;
     });
-  }, [approvedProducts, category, categories, storefront, storeCategory, selectedSellers, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, collection, search, sort, storeCollections, authStoreCollections]);
+  }, [approvedProducts, category, categories, storefront, storeCategory, selectedSellerIdSet, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, selectedCollectionProductIdSet, debouncedSearch, sort, authStoreCollections]);
 
   useEffect(() => {
     setPage(1);
-  }, [category, selectedSellers, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, collection, storefront?.uid, storeCategory, search, sort]);
+  }, [category, selectedSellers, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, collection, storefront?.uid, storeCategory, debouncedSearch, sort]);
 
   useEffect(() => {
     setSelectedColor('');
@@ -372,7 +434,30 @@ export default function MarketplaceCatalog({
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const visible = filtered.slice(0, currentPage * PAGE_SIZE);
+  const pageStartIndex = (currentPage - 1) * PAGE_SIZE;
+  const visible = filtered.slice(pageStartIndex, pageStartIndex + PAGE_SIZE);
+  const paginationNumbers = useMemo(() => {
+    if (pageCount <= 7) {
+      return Array.from({ length: pageCount }, (_, i) => i + 1);
+    }
+    const pages: Array<number | 'ellipsis'> = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(pageCount - 1, currentPage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (end < pageCount - 1) pages.push('ellipsis');
+    pages.push(pageCount);
+    return pages;
+  }, [pageCount, currentPage]);
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(pageCount, nextPage));
+    if (clamped === currentPage) return;
+    setPage(clamped);
+    setTimeout(() => {
+      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
+  };
 
   const handleSelectCollection = (colTitle: string) => {
     if (collection === colTitle) {
@@ -918,10 +1003,10 @@ export default function MarketplaceCatalog({
                     type="button"
                     onClick={event => toggleFavorite(product.id, event)}
                     aria-label={isFa ? 'تغییر علاقه‌مندی' : 'Toggle favorite'}
-                    aria-pressed={favorites.includes(product.id)}
+                    aria-pressed={favoriteIdSet.has(product.id)}
                     className="absolute end-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#516b59] shadow-sm hover:scale-105 transition"
                   >
-                    <Heart size={18} className={favorites.includes(product.id) ? 'fill-rose-500 text-rose-500' : ''} />
+                    <Heart size={18} className={favoriteIdSet.has(product.id) ? 'fill-rose-500 text-rose-500' : ''} />
                   </button>
                 </article>
                 );
@@ -1101,7 +1186,7 @@ export default function MarketplaceCatalog({
                         <label key={seller.uid} className="flex min-h-10 items-center gap-2">
                           <input
                             type="checkbox"
-                            checked={selectedSellers.includes(seller.uid)}
+                            checked={selectedSellerIdSet.has(seller.uid)}
                             onChange={() =>
                               setSelectedSellers(current =>
                                 current.includes(seller.uid) ? current.filter(id => id !== seller.uid) : [...current, seller.uid]
@@ -1254,10 +1339,12 @@ export default function MarketplaceCatalog({
                 {visible.map(product => {
                   const disc = resolveEffectiveDiscount(product, authStoreCollections);
                   const cardRules = resolveProductOrderingRules(product, categories);
+                  const isSelectedForTool = selectionIdSet.has(product.id);
+                  const isFav = favoriteIdSet.has(product.id);
                   return (
                   <article
                     key={product.id}
-                    className={`group relative overflow-hidden rounded-[20px] border bg-white transition hover:shadow-lg ${selection?.products.some(item => item.id === product.id) ? 'border-emerald-400 ring-4 ring-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.8)]' : 'border-[#e3e9e1]'}`}
+                    className={`group relative overflow-hidden rounded-[20px] border bg-white transition hover:shadow-lg ${isSelectedForTool ? 'border-emerald-400 ring-4 ring-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.8)]' : 'border-[#e3e9e1]'}`}
                   >
                     {!cardRules.priceInquiryOnly && disc.hasDiscount && (
                       <span className="absolute start-2.5 top-2.5 z-10 rounded-xl bg-rose-600 px-2.5 py-1 text-[11px] font-black text-white shadow-sm tabular-nums">
@@ -1267,7 +1354,7 @@ export default function MarketplaceCatalog({
                     <button
                       type="button"
                       onClick={() => (selection ? selection.onToggle(product) : onOpenProduct(product))}
-                      aria-pressed={selection ? selection.products.some(item => item.id === product.id) : undefined}
+                      aria-pressed={selection ? isSelectedForTool : undefined}
                       className="block w-full text-start"
                     >
                       <span className="flex aspect-square items-center justify-center overflow-hidden bg-[#e9eee7]">
@@ -1303,7 +1390,7 @@ export default function MarketplaceCatalog({
 
                         <span className="mt-3 flex items-center gap-2 text-xs font-bold text-[#526e5c]">
                           {selection ? (
-                            selection.products.some(item => item.id === product.id) ? (
+                            isSelectedForTool ? (
                               isFa ? 'انتخاب شده ✓' : 'Selected ✓'
                             ) : (
                               isFa ? 'افزودن به انتخاب' : 'Add to selection'
@@ -1320,10 +1407,10 @@ export default function MarketplaceCatalog({
                       type="button"
                       onClick={event => toggleFavorite(product.id, event)}
                       aria-label={isFa ? 'تغییر علاقه‌مندی' : 'Toggle favorite'}
-                      aria-pressed={favorites.includes(product.id)}
+                      aria-pressed={isFav}
                       className="absolute end-2 top-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#516b59] shadow-sm hover:scale-105 transition"
                     >
-                      <Heart size={18} className={favorites.includes(product.id) ? 'fill-rose-500 text-rose-500' : ''} />
+                      <Heart size={18} className={isFav ? 'fill-rose-500 text-rose-500' : ''} />
                     </button>
 
                     <button
@@ -1359,22 +1446,54 @@ export default function MarketplaceCatalog({
               </div>
             )}
 
-            {/* Pagination */}
+            {/* Windowed Pagination */}
             {filtered.length > 0 && (
               <div className="mt-8 flex flex-col items-center gap-3">
                 <span className="text-xs text-[#78877e] tabular-nums" aria-live="polite">
                   {isFa
-                    ? `نمایش ${visible.length.toLocaleString('fa-IR')} از ${filtered.length.toLocaleString('fa-IR')} محصول`
-                    : `Showing ${visible.length} of ${filtered.length} products`}
+                    ? `نمایش ${(pageStartIndex + 1).toLocaleString('fa-IR')} تا ${(pageStartIndex + visible.length).toLocaleString('fa-IR')} از ${filtered.length.toLocaleString('fa-IR')} محصول`
+                    : `Showing ${pageStartIndex + 1}–${pageStartIndex + visible.length} of ${filtered.length} products`}
                 </span>
-                {currentPage < pageCount && (
-                  <button
-                    type="button"
-                    onClick={() => setPage(currentPage + 1)}
-                    className="min-h-11 rounded-full border border-[#304b3d] bg-white px-7 text-sm font-bold text-[#304b3d] hover:bg-[#e8efe6] transition"
-                  >
-                    {isFa ? 'نمایش محصولات بیشتر' : 'Show more products'}
-                  </button>
+                {pageCount > 1 && (
+                  <nav aria-label={isFa ? 'صفحه‌بندی محصولات' : 'Catalog pagination'} className="flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => handlePageChange(currentPage - 1)}
+                      className="min-h-10 rounded-xl border border-[#dce4db] bg-white px-3.5 text-xs font-bold text-[#304b3d] transition hover:bg-[#edf2ea] disabled:opacity-40 cursor-pointer"
+                    >
+                      {isFa ? 'قبلی' : 'Prev'}
+                    </button>
+                    {paginationNumbers.map((entry, idx) =>
+                      entry === 'ellipsis' ? (
+                        <span key={`e-${idx}`} className="px-1.5 text-xs text-[#78877e]">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={entry}
+                          type="button"
+                          aria-current={entry === currentPage ? 'page' : undefined}
+                          onClick={() => handlePageChange(entry)}
+                          className={`flex h-10 min-w-10 items-center justify-center rounded-xl border px-2.5 text-xs font-black tabular-nums transition cursor-pointer ${
+                            entry === currentPage
+                              ? 'border-[#304b3d] bg-[#304b3d] text-white shadow-xs'
+                              : 'border-[#dce4db] bg-white text-[#304b3d] hover:bg-[#edf2ea]'
+                          }`}
+                        >
+                          {entry.toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      disabled={currentPage >= pageCount}
+                      onClick={() => handlePageChange(currentPage + 1)}
+                      className="min-h-10 rounded-xl border border-[#dce4db] bg-white px-3.5 text-xs font-bold text-[#304b3d] transition hover:bg-[#edf2ea] disabled:opacity-40 cursor-pointer"
+                    >
+                      {isFa ? 'بعدی' : 'Next'}
+                    </button>
+                  </nav>
                 )}
               </div>
             )}

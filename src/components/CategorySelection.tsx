@@ -27,12 +27,12 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { Language, Category } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog, useServerStatus } from '../contexts/AuthContext';
 import DashboardPanels from './DashboardPanels';
 import { TouchScrollContainer } from './common/TouchScrollContainer';
 import { createSlug } from '../utils/seo';
 import { RUG_MATERIALS, TABLO_RUG_MATERIALS, WALL_MATERIALS, FLOOR_MATERIALS } from '../data';
-import { doesProductMatchCategory, resolveBaseType } from '../utils/productCategories';
+import { getEffectiveProductCategorySlug, resolveBaseType } from '../utils/productCategories';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
 import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
@@ -64,23 +64,20 @@ export default function CategorySelection({
   const isFa = language === 'fa';
   const isLight = theme === 'light';
   
-  const { 
-    user, 
-    brandFilter, 
-    clearBrandFilter, 
+  const {
+    brandFilter,
+    clearBrandFilter,
     selectBrand,
     allUserProfiles,
-    serverStatus,
-    serverLatency,
-    checkServerConnection,
     products,
     allProducts,
-    openAuthModal,
-    favorites,
-    toggleFavorite,
     categories: authCategories,
     activeCategories,
-  } = useAuth();
+    suspendedSellerIdsSet,
+  } = useCatalog();
+  const { user, favorites, toggleFavorite } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
+  const { serverStatus, serverLatency, checkServerConnection } = useServerStatus();
   const [showDashboard, setShowDashboard] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<Category | null>(null);
@@ -107,26 +104,37 @@ export default function CategorySelection({
     }) || null;
   }, [brandFilter, allUserProfiles]);
 
-  const suspendedSellerIds = useMemo(
-    () => new Set((allUserProfiles || []).filter(p => p.role === 'seller' && p.isSuspended).map(p => p.uid)),
-    [allUserProfiles]
-  );
+  // Single-pass O(N) category product bucket for category strips & thumbnails
+  const { activeCompanyProducts, productsByCategoryMap } = useMemo(() => {
+    const rawProductsList = ((allProducts && allProducts.length > 0) ? allProducts : products).filter(
+      p => isProductPubliclyVisible(p, suspendedSellerIdsSet)
+    );
+    let companyList = rawProductsList;
+    if (brandFilter) {
+      const cleanFilter = brandFilter.toLowerCase().trim();
+      const brandMatched = rawProductsList.filter(
+        p => (p.sellerName || p.seller_name || '').toLowerCase().trim() === cleanFilter
+      );
+      if (brandMatched.length > 0) {
+        companyList = brandMatched;
+      }
+    }
+    const byCat = new Map<string, any[]>();
+    for (const p of companyList) {
+      if (!p.imageUrl || !p.imageUrl.trim()) continue;
+      const slug = getEffectiveProductCategorySlug(p, authCategories);
+      let list = byCat.get(slug);
+      if (!list) {
+        list = [];
+        byCat.set(slug, list);
+      }
+      list.push(p);
+    }
+    return { activeCompanyProducts: companyList, productsByCategoryMap: byCat };
+  }, [allProducts, products, suspendedSellerIdsSet, brandFilter, authCategories]);
 
   // Curated 7 products for each active marketplace category
   const categoryStrips = useMemo(() => {
-    const rawProductsList = ((allProducts && allProducts.length > 0) ? allProducts : products).filter(
-      p => isProductPubliclyVisible(p, suspendedSellerIds)
-    );
-    let activeCompanyProducts = rawProductsList;
-    if (brandFilter) {
-      const brandMatched = rawProductsList.filter(
-        p => (p.sellerName || p.seller_name || '').toLowerCase().trim() === brandFilter.toLowerCase().trim()
-      );
-      if (brandMatched.length > 0) {
-        activeCompanyProducts = brandMatched;
-      }
-    }
-
     const presetMap = {
       rug: RUG_MATERIALS,
       'table-rug': TABLO_RUG_MATERIALS,
@@ -151,9 +159,7 @@ export default function CategorySelection({
       icon: string,
       baseType: 'rug' | 'table-rug' | 'floor-covering' | 'wall-covering'
     ) => {
-      const matched = activeCompanyProducts.filter(
-        p => doesProductMatchCategory(p, catId, authCategories) && p.imageUrl
-      );
+      const matched = productsByCategoryMap.get(String(catId)) || [];
 
       const presetItems = presets.map((item, idx) => ({
         id: item.id || `preset_${catId}_${idx}`,
@@ -172,10 +178,14 @@ export default function CategorySelection({
       }));
 
       const combined = [...matched];
-      for (const pItem of presetItems) {
-        if (combined.length >= 7) break;
-        if (!combined.some(c => c.id === pItem.id)) {
-          combined.push(pItem);
+      if (combined.length < 7) {
+        const seenIds = new Set(combined.map(c => c.id));
+        for (const pItem of presetItems) {
+          if (combined.length >= 7) break;
+          if (!seenIds.has(pItem.id)) {
+            seenIds.add(pItem.id);
+            combined.push(pItem);
+          }
         }
       }
 
@@ -203,44 +213,19 @@ export default function CategorySelection({
         baseType
       );
     });
-  }, [allProducts, products, suspendedSellerIds, brandFilter, isFa, activeCategories, authCategories]);
+  }, [productsByCategoryMap, isFa, activeCategories, authCategories]);
 
   // Curated Luxury Categories matching the requested scope
   const categories = useMemo(() => {
-    const rawProductsList = ((allProducts && allProducts.length > 0) ? allProducts : products).filter(
-      p => isProductPubliclyVisible(p, suspendedSellerIds)
-    );
-
-    // Filter by active brand profile if brandFilter is set (e.g. www.site.com/company_name)
-    let activeCompanyProducts = rawProductsList;
-    if (brandFilter) {
-      const brandMatched = rawProductsList.filter(
-        p => p.sellerName?.toLowerCase().trim() === brandFilter.toLowerCase().trim()
-      );
-      if (brandMatched.length > 0) {
-        activeCompanyProducts = brandMatched;
-      }
-    }
+    const firstCatalogImage = activeCompanyProducts.find(p => p.imageUrl && p.imageUrl.trim().length > 0)?.imageUrl;
 
     // Helper to extract the first available image in catalog or category
     const getFirstImageForCategory = (catId: Category, fallbackUnsplash: string) => {
       if (catId === 'final-selection-test' || catId === 'rug-expo') {
-        // Entire Catalog / Showroom button: Take the VERY FIRST product image in this company's (or overall) catalog
-        const firstInCatalog = activeCompanyProducts.find(p => p.imageUrl && p.imageUrl.trim().length > 0);
-        return firstInCatalog?.imageUrl || fallbackUnsplash;
+        return firstCatalogImage || fallbackUnsplash;
       }
-
-      // For specific catalog categories: find the FIRST product matching this category
-      const firstMatchingProduct = activeCompanyProducts.find(
-        p => doesProductMatchCategory(p, catId, authCategories) && p.imageUrl && p.imageUrl.trim().length > 0
-      );
-      if (firstMatchingProduct?.imageUrl) {
-        return firstMatchingProduct.imageUrl;
-      }
-
-      // Fallback: If no product specifically in this category exists yet for this company, use company's overall first product image or default fallback
-      const firstInCompanyCatalog = activeCompanyProducts.find(p => p.imageUrl && p.imageUrl.trim().length > 0);
-      return firstInCompanyCatalog?.imageUrl || fallbackUnsplash;
+      const firstMatching = productsByCategoryMap.get(String(catId))?.[0]?.imageUrl;
+      return firstMatching || firstCatalogImage || fallbackUnsplash;
     };
 
     const metaByBaseType = {
@@ -347,7 +332,7 @@ export default function CategorySelection({
       titleFa: item.defaultTitleFa,
       titleEn: item.defaultTitleEn,
     }));
-  }, [brandFilter, allProducts, products, suspendedSellerIds, activeCategories, authCategories]);
+  }, [activeCompanyProducts, productsByCategoryMap, activeCategories, authCategories]);
 
   const handleThemeToggle = useCallback(() => {
     setTheme(prev => prev === 'light' ? 'dark' : 'light');

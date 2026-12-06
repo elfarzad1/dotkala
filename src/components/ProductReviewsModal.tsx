@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Star, MessageSquare, X, Send, ShieldCheck, Trash2, CheckCircle2, UserCheck, AlertCircle } from 'lucide-react';
 import { useReviews } from '../contexts/ReviewsContext';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession } from '../contexts/AuthContext';
 import { Language } from '../types';
 import { showAppToast } from './common/Toast';
 
@@ -26,7 +26,8 @@ export default function ProductReviewsModal({
   language
 }: ProductReviewsModalProps) {
   const isFa = language === 'fa';
-  const { user, openAuthModal } = useAuth();
+  const { user } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
   const { getProductRating, addReview, deleteReview, loadProductReviews } = useReviews();
 
   const [newRating, setNewRating] = useState<number>(5);

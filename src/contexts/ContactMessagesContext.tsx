@@ -6,7 +6,7 @@ import {
   ChatRoutingSettings,
   ContactMessage,
 } from '../types/database';
-import { useAuth } from './AuthContext';
+import { useAuthSession, useCatalog } from './AuthContext';
 
 import { localAuthMode } from '../lib/localAuth';
 import { playChatNotificationSound } from '../utils/audioNotification';
@@ -115,7 +115,8 @@ const ContactMessagesContext = createContext<ContactMessagesContextType | undefi
 let isContactMessagesTableAvailable: boolean | null = null;
 
 export const ContactMessagesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isPreviewMode, allUserProfiles } = useAuth();
+  const { user, isPreviewMode } = useAuthSession();
+  const { allUserProfiles } = useCatalog();
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const messagesLoadedRef = useRef<boolean>(false);

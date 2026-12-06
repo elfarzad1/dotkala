@@ -1162,23 +1162,73 @@ function appendServerLog(
   if (localAuthEnabled) app.use('/api/local-auth', localAuthRouter);
   if (localAuthEnabled && localPool) app.use('/api/local-catalog/categories', localCategoriesRouter(localPool));
 
+  const PUBLIC_PRODUCT_SUMMARY_COLUMNS = `
+    id, seller_id, seller_name, seller_name_en, title_fa, title_en,
+    LEFT(COALESCE(description_fa, ''), 220) AS description_fa,
+    LEFT(COALESCE(description_en, ''), 220) AS description_en,
+    image_url, category, category_slug, collection_id, tags, color, material,
+    created_at, has_nudity, width, height, ar_aspect_ratio, price,
+    stock_status, renewal_deadline_at, discount_percent, discount_starts_at,
+    discount_ends_at, discount_updated_at, unit_label_fa, unit_label_en,
+    max_order_qty, size_variants
+  `;
+
+  function compactPublicProductRow(row: Record<string, any>): Record<string, any> {
+    const out: Record<string, any> = {
+      id: row.id,
+      seller_id: row.seller_id,
+      title_fa: row.title_fa,
+      title_en: row.title_en,
+      image_url: row.image_url,
+      category: row.category,
+      color: row.color,
+      material: row.material,
+      created_at: row.created_at,
+    };
+    if (row.seller_name) out.seller_name = row.seller_name;
+    if (row.seller_name_en) out.seller_name_en = row.seller_name_en;
+    if (row.description_fa) out.description_fa = row.description_fa;
+    if (row.description_en) out.description_en = row.description_en;
+    if (row.category_slug && row.category_slug !== row.category) out.category_slug = row.category_slug;
+    if (row.collection_id) out.collection_id = row.collection_id;
+    if (Array.isArray(row.tags) && row.tags.length > 0) out.tags = row.tags;
+    if (row.has_nudity) out.has_nudity = true;
+    if (row.width != null) out.width = row.width;
+    if (row.height != null) out.height = row.height;
+    if (row.ar_aspect_ratio != null) out.ar_aspect_ratio = row.ar_aspect_ratio;
+    if (row.price != null) out.price = row.price;
+    if (row.stock_status && row.stock_status !== 'in_stock') out.stock_status = row.stock_status;
+    if (row.renewal_deadline_at != null) out.renewal_deadline_at = row.renewal_deadline_at;
+    if (row.discount_percent != null && Number(row.discount_percent) > 0) {
+      out.discount_percent = row.discount_percent;
+      if (row.discount_starts_at != null) out.discount_starts_at = row.discount_starts_at;
+      if (row.discount_ends_at != null) out.discount_ends_at = row.discount_ends_at;
+      if (row.discount_updated_at != null) out.discount_updated_at = row.discount_updated_at;
+    }
+    if (row.unit_label_fa) out.unit_label_fa = row.unit_label_fa;
+    if (row.unit_label_en) out.unit_label_en = row.unit_label_en;
+    if (row.max_order_qty != null) out.max_order_qty = row.max_order_qty;
+    if (Array.isArray(row.size_variants) && row.size_variants.length > 0) out.size_variants = row.size_variants;
+    return out;
+  }
+
   if (localAuthEnabled) app.get('/api/local-catalog/public-bootstrap', async (req, res) => {
     if (!localPool) return sendErrorResponse(res, 503, 'Database unavailable.');
     try {
       const entry = await getOrLoadPublicBootstrap(async () => {
         const [categoriesRes, collectionsRes, slidesRes, sellersRes, productsRes] = await Promise.all([
-          localPool.query('SELECT * FROM public.categories ORDER BY sort_order, id'),
-          localPool.query('SELECT * FROM public.store_collections ORDER BY sort_order, id'),
-          localPool.query('SELECT * FROM public.hero_slides ORDER BY sort_order, created_at'),
+          localPool.query('SELECT id, slug, name_fa, name_en, description_fa, description_en, base_type, filters_config, hashtags, materials_config, cover_image, sort_order, is_active, unit_label_fa, unit_label_en, max_order_qty, price_inquiry_only, show_last_price_on_inquiry, has_size_variants, created_at FROM public.categories ORDER BY sort_order, id'),
+          localPool.query('SELECT id, seller_id, name_fa, name_en, slug, description, sort_order, discount_percent, discount_starts_at, discount_ends_at, discount_updated_at FROM public.store_collections ORDER BY sort_order, id'),
+          localPool.query('SELECT id, label, title, description, action_label, target_type, target_value, image_url, overlay_enabled, overlay_color, sort_order, is_active, created_at FROM public.hero_slides WHERE is_active = true ORDER BY sort_order, created_at'),
           localPool.query("SELECT uid, display_name, display_name_en, role, allow_direct_chat, company_logo, company_slogan, company_description, location, COALESCE(store_sort_order, 1000) AS store_sort_order, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at ASC"),
-          localPool.query('SELECT * FROM public.products WHERE approved = true AND COALESCE(moderation_status, \'approved\') = \'approved\' ORDER BY created_at DESC'),
+          localPool.query(`SELECT ${PUBLIC_PRODUCT_SUMMARY_COLUMNS} FROM public.products WHERE approved = true AND COALESCE(moderation_status, 'approved') = 'approved' ORDER BY created_at DESC`),
         ]);
         const json = JSON.stringify({
           categories: categoriesRes.rows,
           collections: collectionsRes.rows,
           slides: slidesRes.rows,
           sellers: sellersRes.rows,
-          products: productsRes.rows,
+          products: productsRes.rows.map(compactPublicProductRow),
         });
         const etag = `"${crypto.createHash('sha1').update(json).digest('hex')}"`;
         return { json, etag };
@@ -1194,6 +1244,139 @@ function appendServerLog(
     } catch (err) {
       logError({ category: 'catalog', action: 'PUBLIC_BOOTSTRAP_FAILED', message: 'Failed to load public catalog bootstrap', statusCode: 503 }, err, req);
       return sendErrorResponse(res, 503, 'Catalog bootstrap unavailable.');
+    }
+  });
+
+  if (localAuthEnabled) app.get('/api/local-catalog/public-products/:id', async (req, res) => {
+    if (!localPool) return sendErrorResponse(res, 503, 'Database unavailable.');
+    const productId = String(req.params.id || '').trim();
+    if (!productId || productId.length > 150) {
+      return sendErrorResponse(res, 400, 'Invalid product id.');
+    }
+    try {
+      const result = await localPool.query(
+        `SELECT id, seller_id, seller_name, seller_name_en, title_fa, title_en,
+                description_fa, description_en, image_url, category, category_slug,
+                collection_id, tags, color, material, created_at, has_nudity, width,
+                height, ar_aspect_ratio, price, stock_status, renewal_deadline_at,
+                discount_percent, discount_starts_at, discount_ends_at,
+                discount_updated_at, unit_label_fa, unit_label_en, max_order_qty,
+                size_variants
+           FROM public.products
+          WHERE id = $1
+            AND approved = true
+            AND COALESCE(moderation_status, 'approved') = 'approved'
+          LIMIT 1`,
+        [productId]
+      );
+      if (!result.rowCount) return sendErrorResponse(res, 404, 'Product not found.');
+      res.setHeader('Cache-Control', 'public, max-age=20, stale-while-revalidate=40');
+      return res.json({ product: result.rows[0] });
+    } catch (err) {
+      logError({ category: 'catalog', action: 'GET_PUBLIC_PRODUCT_FAILED', message: 'Failed to fetch public product detail', statusCode: 503 }, err, req);
+      return sendErrorResponse(res, 503, 'Product service unavailable.');
+    }
+  });
+
+  if (localAuthEnabled) app.get('/api/local-catalog/catalog-page', async (req, res) => {
+    if (!localPool) return sendErrorResponse(res, 503, 'Database unavailable.');
+    try {
+      const rawLimit = Number(req.query.limit ?? 24);
+      const rawOffset = Number(req.query.offset ?? 0);
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(60, Math.floor(rawLimit))) : 24;
+      const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+      const sortRaw = String(req.query.sort || 'newest').trim();
+      const categoryFilter = String(req.query.category || '').trim().toLowerCase();
+      const sellerFilter = String(req.query.sellerId || '').trim();
+      const colorFilter = String(req.query.color || '').trim().toLowerCase();
+      const materialFilter = String(req.query.material || '').trim().toLowerCase();
+      const collectionFilter = String(req.query.collectionId || '').trim();
+      const searchFilter = String(req.query.search || '').trim().slice(0, 120);
+
+      const conditions: string[] = [
+        'p.approved = true',
+        "COALESCE(p.moderation_status, 'approved') = 'approved'",
+        "COALESCE(u.is_suspended, false) = false",
+      ];
+      const params: any[] = [];
+
+      if (categoryFilter && categoryFilter !== 'all') {
+        params.push(categoryFilter);
+        conditions.push(`(LOWER(COALESCE(p.category_slug, p.category)) = $${params.length} OR LOWER(p.category) = $${params.length})`);
+      }
+      if (sellerFilter) {
+        params.push(sellerFilter);
+        conditions.push(`p.seller_id = $${params.length}`);
+      }
+      if (colorFilter) {
+        params.push(colorFilter);
+        conditions.push(`LOWER(p.color) = $${params.length}`);
+      }
+      if (materialFilter) {
+        params.push(materialFilter);
+        conditions.push(`LOWER(p.material) = $${params.length}`);
+      }
+      if (collectionFilter) {
+        params.push(collectionFilter);
+        conditions.push(`p.collection_id = $${params.length}`);
+      }
+      if (searchFilter) {
+        params.push(`%${searchFilter}%`);
+        conditions.push(`(
+          p.title_fa ILIKE $${params.length}
+          OR p.title_en ILIKE $${params.length}
+          OR COALESCE(p.seller_name, '') ILIKE $${params.length}
+          OR p.material ILIKE $${params.length}
+        )`);
+      }
+
+      const whereSql = conditions.join(' AND ');
+      const orderBySql =
+        sortRaw === 'oldest'
+          ? 'p.created_at ASC'
+          : sortRaw === 'price-low'
+          ? 'COALESCE(p.price, 0) ASC, p.created_at DESC'
+          : sortRaw === 'price-high'
+          ? 'COALESCE(p.price, 0) DESC, p.created_at DESC'
+          : 'p.created_at DESC';
+
+      const countRes = await localPool.query(
+        `SELECT COUNT(*)::int AS total
+           FROM public.products p
+           LEFT JOIN public.users u ON u.uid = p.seller_id
+          WHERE ${whereSql}`,
+        params
+      );
+      const total = Number(countRes.rows[0]?.total || 0);
+
+      const pageRes = await localPool.query(
+        `SELECT p.id, p.seller_id, p.seller_name, p.seller_name_en, p.title_fa, p.title_en,
+                LEFT(COALESCE(p.description_fa, ''), 220) AS description_fa,
+                LEFT(COALESCE(p.description_en, ''), 220) AS description_en,
+                p.image_url, p.category, p.category_slug, p.collection_id, p.tags, p.color, p.material,
+                p.created_at, p.has_nudity, p.width, p.height, p.ar_aspect_ratio, p.price,
+                p.stock_status, p.renewal_deadline_at, p.discount_percent, p.discount_starts_at,
+                p.discount_ends_at, p.discount_updated_at, p.unit_label_fa, p.unit_label_en,
+                p.max_order_qty, p.size_variants
+           FROM public.products p
+           LEFT JOIN public.users u ON u.uid = p.seller_id
+          WHERE ${whereSql}
+          ORDER BY ${orderBySql}
+          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      );
+
+      res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=20');
+      return res.json({
+        products: pageRes.rows.map(compactPublicProductRow),
+        total,
+        limit,
+        offset,
+        hasMore: offset + pageRes.rows.length < total,
+      });
+    } catch (err) {
+      logError({ category: 'catalog', action: 'CATALOG_PAGE_FAILED', message: 'Failed to paginate public catalog', statusCode: 503 }, err, req);
+      return sendErrorResponse(res, 503, 'Catalog pagination unavailable.');
     }
   });
 

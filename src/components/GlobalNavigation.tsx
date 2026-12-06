@@ -21,11 +21,12 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { useContactMessages } from '../contexts/ContactMessagesContext';
 import { CategoryDefinition } from '../types/database';
 import { productPath, storePath } from '../utils/productPath';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import {
   subscribeMobileDockAction,
   subscribeStickyCartDockAction,
@@ -88,7 +89,9 @@ function getRoleLabel(role?: string): string {
 }
 
 export default function GlobalNavigation() {
-  const { allProducts, allUserProfiles, user, openAuthModal, categories, activeCategories } = useAuth();
+  const { allProducts, allUserProfiles, categories, activeCategories, suspendedSellerIdsSet } = useCatalog();
+  const { user } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
   const {
     unreadUserChatCount,
     unreadBroadcastCount,
@@ -105,6 +108,7 @@ export default function GlobalNavigation() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuTab, setMenuTab] = useState<'categories' | 'stores'>('categories');
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [dockAction, setDockAction] = useState<MobileDockAction | null>(null);
   const [stickyCartAction, setStickyCartAction] = useState<StickyCartDockAction | null>(null);
   const [isSimActive, setIsSimActive] = useState(() => {
@@ -167,7 +171,7 @@ export default function GlobalNavigation() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = debouncedQuery.trim().toLowerCase();
 
   const matchingSellers = useMemo(() => {
     return allUserProfiles
@@ -183,23 +187,27 @@ export default function GlobalNavigation() {
       .slice(0, normalizedQuery ? 12 : 24);
   }, [allUserProfiles, normalizedQuery]);
 
-  const suspendedSellerIds = useMemo(
-    () => new Set(allUserProfiles.filter(p => p.role === 'seller' && p.isSuspended).map(p => p.uid)),
-    [allUserProfiles]
-  );
+  const activeCountBySellerId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of allProducts) {
+      if (!isProductPubliclyVisible(p, suspendedSellerIdsSet) || !p.sellerId) continue;
+      counts.set(p.sellerId, (counts.get(p.sellerId) || 0) + 1);
+    }
+    return counts;
+  }, [allProducts, suspendedSellerIdsSet]);
 
   const matchingProducts = useMemo(() => {
     if (!normalizedQuery) return [];
     return allProducts
       .filter(
         (p) =>
-          isProductPubliclyVisible(p, suspendedSellerIds) &&
+          isProductPubliclyVisible(p, suspendedSellerIdsSet) &&
           [p.titleFa, p.titleEn, p.sellerName, p.material, ...(p.tags || [])].some((val) =>
             val?.toLowerCase().includes(normalizedQuery)
           )
       )
       .slice(0, 6);
-  }, [allProducts, normalizedQuery, suspendedSellerIds]);
+  }, [allProducts, normalizedQuery, suspendedSellerIdsSet]);
 
   const isRootGateway = (pathname === '/' || pathname === '/index.html') && !search;
   if (isSimActive || isRootGateway) return null;
@@ -697,9 +705,7 @@ export default function GlobalNavigation() {
                     <div className="grid gap-1.5">
                       {matchingSellers.map((seller) => {
                         const path = storePath(seller, allUserProfiles);
-                        const activeCount = allProducts.filter(
-                          (p) => isProductPubliclyVisible(p, suspendedSellerIds) && p.sellerId === seller.uid
-                        ).length;
+                        const activeCount = activeCountBySellerId.get(seller.uid) || 0;
                         return (
                           <a
                             key={seller.uid}

@@ -14,7 +14,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useAuth } from '../contexts/AuthContext';
+import { useCatalog } from '../contexts/AuthContext';
 import {
   DEFAULT_HERO_SLIDES,
   resolveHeroSlideImage,
@@ -250,7 +250,7 @@ function BrandEmblemMark({ className = 'h-10 w-10' }: { className?: string }) {
 }
 
 export default function Gateway({ onEnterStore, onNavigate }: GatewayProps) {
-  const { activeHeroSlides } = useAuth();
+  const { activeHeroSlides } = useCatalog();
   const isHeaderVisible = useScrollHeaderVisible();
   const reducedMotion = useReducedMotion();
 

@@ -14,7 +14,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { Language } from '../types';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession } from '../contexts/AuthContext';
 import { useContactMessages } from '../contexts/ContactMessagesContext';
 import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
 import SEO from './SEO';
@@ -31,7 +31,8 @@ interface ContactPageProps {
 export default function ContactPage({ language, onNavigate, onOpenCart }: ContactPageProps) {
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible();
-  const { user, openAuthModal } = useAuth();
+  const { user } = useAuthSession();
+  const { openAuthModal } = useAuthModal();
   const { sendMessage } = useContactMessages();
 
   const [formSent, setFormSent] = useState(false);
