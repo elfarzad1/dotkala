@@ -8,7 +8,9 @@ import { formatLocalizedNumber } from '../utils/i18n';
 import {
   DEFAULT_HERO_SLIDES,
   buildHeroGradientOverlay,
+  isDarkHexColor,
   resolveHeroSlideImage,
+  resolveHeroSurfaceColor,
 } from '../utils/heroSlides';
 import ResponsiveImage from './common/ResponsiveImage';
 
@@ -45,6 +47,12 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
     (isFa ? slide.actionLabel : (slide.actionLabelEn || slide.actionLabel)) ||
     (isFa ? 'مشاهده' : 'Explore');
   const showCtaButton = slide.actionEnabled !== false && Boolean(slideActionLabel.trim());
+  const mobileSurfaceColor =
+    slide.overlayEnabled !== false
+      ? resolveHeroSurfaceColor(slide.overlayColor)
+      : '#14271e';
+  const mobileSurfaceDark =
+    slide.overlayEnabled !== false ? isDarkHexColor(mobileSurfaceColor) : true;
 
   const DirectionalArrow = isFa ? ArrowLeft : ArrowRight;
   const PrevChevron = isFa ? ChevronRight : ChevronLeft;
@@ -95,42 +103,60 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setInteracting(false);
       }}
-      className="relative isolate min-h-[390px] overflow-hidden rounded-[28px] bg-[#263c35] sm:min-h-[430px]"
+      style={{ backgroundColor: mobileSurfaceColor }}
+      className="relative isolate flex flex-col overflow-hidden rounded-[24px] shadow-[0_18px_42px_-26px_rgba(20,39,30,0.45)] transition-colors duration-300 sm:block sm:min-h-[430px] sm:rounded-[28px]"
     >
-      <AnimatePresence initial={false} mode="sync">
-        <motion.div
-          key={slide.id}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: reducedMotion ? 0 : 0.65 }}
-          className="absolute inset-0 -z-10"
-        >
-          <ResponsiveImage
-            src={slideImageSrc}
-            alt=""
-            priority={safeActive === 0}
-            widths={[480, 800, 1200, 1600]}
-            defaultWidth={1200}
-            sizes="100vw"
-            onError={() =>
-              console.warn('[NPV image] Poster failed to load', {
-                slide: slideTitle,
-                source: slideImageSrc,
-              })
-            }
-            className="h-full w-full object-cover"
-          />
-          {slide.overlayEnabled !== false && (
-            <div
-              className="absolute inset-0"
-              style={{ background: buildHeroGradientOverlay(slide.overlayColor, isFa) }}
+      {/* Mobile: Preserves exact desktop landscape framing (1400/765) without side cropping; Desktop: Full-bleed backdrop */}
+      <div className="relative aspect-[1400/765] w-full shrink-0 overflow-hidden sm:absolute sm:inset-0 sm:-z-10 sm:aspect-auto sm:h-full">
+        <AnimatePresence initial={false} mode="sync">
+          <motion.div
+            key={slide.id}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.65 }}
+            className="absolute inset-0"
+          >
+            <ResponsiveImage
+              src={slideImageSrc}
+              alt=""
+              priority={safeActive === 0}
+              widths={[480, 800, 1200, 1600]}
+              defaultWidth={1200}
+              sizes="100vw"
+              onError={() =>
+                console.warn('[NPV image] Poster failed to load', {
+                  slide: slideTitle,
+                  source: slideImageSrc,
+                })
+              }
+              className="h-full w-full object-cover object-center"
             />
-          )}
-        </motion.div>
-      </AnimatePresence>
+            {/* Mobile: Gentle bottom seam blend into text panel; Desktop: Full directional readability gradient */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-10 sm:hidden"
+              style={{
+                background: `linear-gradient(to top, ${mobileSurfaceColor} 0%, transparent 100%)`,
+              }}
+            />
+            {slide.overlayEnabled !== false && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 hidden sm:block"
+                style={{ background: buildHeroGradientOverlay(slide.overlayColor, isFa) }}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
 
-      <div className="relative z-10 flex min-h-[390px] flex-col justify-center px-7 pb-24 pt-10 text-white sm:min-h-[430px] sm:px-12 sm:pb-24 sm:pt-14">
+      {/* Text & Primary CTA: Clean panel under image on mobile; Overlaid on desktop */}
+      <div
+        className={`relative z-10 flex flex-col justify-center px-5 pb-4 pt-3 sm:min-h-[430px] sm:px-12 sm:pb-24 sm:pt-14 sm:text-white ${
+          mobileSurfaceDark ? 'text-white' : 'text-[#1e2a24]'
+        }`}
+      >
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={slide.id}
@@ -140,11 +166,15 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
             transition={{ duration: reducedMotion ? 0 : 0.3 }}
             className="max-w-xl"
           >
-            <h1 className="max-w-lg text-3xl font-black leading-[1.4] sm:text-4xl">
+            <h1 className="max-w-lg text-xl font-black leading-[1.45] sm:text-4xl sm:leading-[1.4]">
               {slideTitle}
             </h1>
             {slideDescription && (
-              <p className="mt-3 max-w-md text-sm leading-8 text-white/85">
+              <p
+                className={`mt-2 max-w-md text-xs leading-6 sm:mt-3 sm:text-sm sm:leading-8 sm:text-white/85 ${
+                  mobileSurfaceDark ? 'text-white/85' : 'text-[#394b41]'
+                }`}
+              >
                 {slideDescription}
               </p>
             )}
@@ -153,7 +183,11 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
               (!slide.targetValue || slide.targetValue === 'categories' || slide.targetValue === '#categories') ? (
                 <a
                   href="#categories"
-                  className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] transition-opacity hover:bg-[#e5ede5]"
+                  className={`mt-4 inline-flex min-h-11 items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold transition-colors sm:mt-6 sm:bg-white sm:px-6 sm:py-3 sm:text-[#263c35] sm:hover:bg-[#e5ede5] ${
+                    mobileSurfaceDark
+                      ? 'bg-white text-[#263c35] hover:bg-[#e5ede5]'
+                      : 'bg-[#263c35] text-white hover:bg-[#1b2d27]'
+                  }`}
                 >
                   {slideActionLabel}
                   <DirectionalArrow size={16} aria-hidden="true" />
@@ -162,7 +196,11 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
                 <button
                   type="button"
                   onClick={handleSlideAction}
-                  className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] transition-opacity hover:bg-[#e5ede5] cursor-pointer"
+                  className={`mt-4 inline-flex min-h-11 items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold transition-colors cursor-pointer sm:mt-6 sm:bg-white sm:px-6 sm:py-3 sm:text-[#263c35] sm:hover:bg-[#e5ede5] ${
+                    mobileSurfaceDark
+                      ? 'bg-white text-[#263c35] hover:bg-[#e5ede5]'
+                      : 'bg-[#263c35] text-white hover:bg-[#1b2d27]'
+                  }`}
                 >
                   {slideActionLabel}
                   <DirectionalArrow size={16} aria-hidden="true" />
@@ -173,8 +211,13 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
         </AnimatePresence>
       </div>
 
+      {/* Carousel Controls: Clean footer bar under text on mobile; Overlaid bottom row on desktop */}
       {slides.length > 1 && (
-        <div className="absolute bottom-5 left-6 right-6 z-20 flex items-center justify-between gap-4 sm:bottom-7 sm:left-10 sm:right-12">
+        <div
+          className={`relative z-20 flex items-center justify-between gap-4 border-t px-5 py-3 sm:absolute sm:bottom-7 sm:left-10 sm:right-12 sm:border-t-0 sm:p-0 ${
+            mobileSurfaceDark ? 'border-white/10' : 'border-black/10'
+          }`}
+        >
           <div className="flex items-center gap-2" aria-label={isFa ? 'انتخاب اسلاید' : 'Slide selector'}>
             {slides.map((item, index) => {
               const itemTitle = (isFa ? item.title : (item.titleEn || item.title)) || '';
@@ -190,7 +233,13 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
                   }
                   aria-current={index === safeActive ? 'true' : undefined}
                   className={`h-2 rounded-full transition-all cursor-pointer ${
-                    index === safeActive ? 'w-8 bg-white' : 'w-2 bg-white/45 hover:bg-white/75'
+                    index === safeActive
+                      ? mobileSurfaceDark
+                        ? 'w-8 bg-white'
+                        : 'w-8 bg-[#263c35] sm:bg-white'
+                      : mobileSurfaceDark
+                        ? 'w-2 bg-white/45 hover:bg-white/75'
+                        : 'w-2 bg-[#263c35]/35 hover:bg-[#263c35]/65 sm:bg-white/45 sm:hover:bg-white/75'
                   }`}
                 />
               );
@@ -201,7 +250,11 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
               type="button"
               onClick={() => move(-1)}
               aria-label={isFa ? 'اسلاید قبلی' : 'Previous slide'}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/15 text-white hover:bg-white/20 cursor-pointer"
+              className={`flex h-9 w-9 items-center justify-center rounded-full border cursor-pointer sm:border-white/30 sm:bg-black/15 sm:text-white sm:hover:bg-white/20 ${
+                mobileSurfaceDark
+                  ? 'border-white/25 bg-black/15 text-white hover:bg-white/20'
+                  : 'border-black/15 bg-black/5 text-[#1e2a24] hover:bg-black/10'
+              }`}
             >
               <PrevChevron size={18} aria-hidden="true" />
             </button>
@@ -209,7 +262,11 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
               type="button"
               onClick={() => move(1)}
               aria-label={isFa ? 'اسلاید بعدی' : 'Next slide'}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/15 text-white hover:bg-white/20 cursor-pointer"
+              className={`flex h-9 w-9 items-center justify-center rounded-full border cursor-pointer sm:border-white/30 sm:bg-black/15 sm:text-white sm:hover:bg-white/20 ${
+                mobileSurfaceDark
+                  ? 'border-white/25 bg-black/15 text-white hover:bg-white/20'
+                  : 'border-black/15 bg-black/5 text-[#1e2a24] hover:bg-black/10'
+              }`}
             >
               <NextChevron size={18} aria-hidden="true" />
             </button>

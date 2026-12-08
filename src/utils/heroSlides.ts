@@ -2,6 +2,11 @@ import beigeRoom from '../assets/images/decor_room_beige.webp';
 import ivoryRoom from '../assets/images/decor_room_ivory.webp';
 import tealRoom from '../assets/images/decor_room_teal.webp';
 import { HeroSlide } from '../types/database';
+export {
+  buildHeroGradientOverlay,
+  isDarkHexColor,
+  resolveHeroSurfaceColor,
+} from './heroTheme';
 
 export const HERO_PRESET_IMAGES: Record<string, string> = {
   'preset:beige': beigeRoom,
@@ -15,18 +20,6 @@ export function resolveHeroSlideImage(imageUrl?: string | null): string {
     return HERO_PRESET_IMAGES[imageUrl];
   }
   return imageUrl;
-}
-
-export function buildHeroGradientOverlay(colorHex?: string, isFa = true): string {
-  const direction = isFa ? 'to left' : 'to right';
-  const clean = (colorHex || '#14271e').trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
-    const r = parseInt(clean.slice(1, 3), 16);
-    const g = parseInt(clean.slice(3, 5), 16);
-    const b = parseInt(clean.slice(5, 7), 16);
-    return `linear-gradient(${direction}, rgba(${r}, ${g}, ${b}, 0.94) 0%, rgba(${r}, ${g}, ${b}, 0.72) 52%, rgba(${r}, ${g}, ${b}, 0.22) 100%)`;
-  }
-  return `linear-gradient(${direction}, rgba(20, 39, 30, 0.94) 0%, rgba(20, 39, 30, 0.72) 52%, rgba(20, 39, 30, 0.22) 100%)`;
 }
 
 export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
