@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpLeft,
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Grid2X2,
@@ -14,6 +16,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useAuthSession, useCatalog } from '../contexts/AuthContext';
+import { useLanguage } from '../contexts/LanguageContext';
+import { formatLocalizedNumber, formatLocalizedPrice } from '../utils/i18n';
 import { Category } from '../types';
 import { ProductItem } from '../types/database';
 import {
@@ -99,6 +103,7 @@ export default function DecorGateway({
   onOpenCart,
   onNavigate,
 }: DecorGatewayProps) {
+  const { language, isFa, dir, locale } = useLanguage();
   const handleLinkClick = (path: string, e: React.MouseEvent) => {
     if (!onNavigate) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -128,6 +133,11 @@ export default function DecorGateway({
 
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const reducedMotion = useReducedMotion();
+
+  const DirectionalArrow = isFa ? ArrowLeft : ArrowRight;
+  const CornerArrow = isFa ? ArrowUpLeft : ArrowUpRight;
+  const PrevChevron = isFa ? ChevronRight : ChevronLeft;
+  const NextChevron = isFa ? ChevronLeft : ChevronRight;
 
   useEffect(() => {
     loadAllReviews(true);
@@ -227,10 +237,15 @@ export default function DecorGateway({
     [activeCategories, productsByCategoryMap]
   );
 
-  // Alphabetically sorted categories in Persian for View All Categories & Directory filter pills
+  // Alphabetically sorted categories in active locale
   const sortedAlphabeticalCategories = useMemo(
-    () => [...nonEmptyCategories].sort((a, b) => a.nameFa.localeCompare(b.nameFa, 'fa')),
-    [nonEmptyCategories]
+    () =>
+      [...nonEmptyCategories].sort((a, b) => {
+        const aLabel = isFa ? (a.nameFa || a.nameEn || a.slug) : (a.nameEn || a.nameFa || a.slug);
+        const bLabel = isFa ? (b.nameFa || b.nameEn || b.slug) : (b.nameEn || b.nameFa || b.slug);
+        return aLabel.localeCompare(bLabel, locale);
+      }),
+    [nonEmptyCategories, isFa, locale]
   );
 
   const modalFilteredCategories = useMemo(() => {
@@ -241,6 +256,7 @@ export default function DecorGateway({
         cat.nameFa,
         cat.nameEn,
         cat.descriptionFa,
+        cat.descriptionEn,
         ...(cat.hashtags || []).flatMap((h) => [h.fa, h.en || '']),
       ].some((v) => v?.toLocaleLowerCase().includes(q));
       if (metaMatch) return true;
@@ -282,9 +298,11 @@ export default function DecorGateway({
       .sort((a, b) => {
         const orderDiff = (a.storeSortOrder ?? 1000) - (b.storeSortOrder ?? 1000);
         if (orderDiff !== 0) return orderDiff;
-        return (a.displayName || '').localeCompare(b.displayName || '', 'fa');
+        const aName = isFa ? (a.displayName || '') : (a.displayNameEn || a.displayName || '');
+        const bName = isFa ? (b.displayName || '') : (b.displayNameEn || b.displayName || '');
+        return aName.localeCompare(bName, locale);
       });
-  }, [allUserProfiles, activeSellerProductsIndex]);
+  }, [allUserProfiles, activeSellerProductsIndex, isFa, locale]);
 
   const categoryBySlugMap = useMemo(() => {
     const map = new Map<string, (typeof activeCategories)[number]>();
@@ -366,19 +384,33 @@ export default function DecorGateway({
     return isMobileViewport ? bestPreviewProducts.slice(0, 4) : bestPreviewProducts.slice(0, 8);
   }, [bestPreviewProducts, isMobileViewport]);
 
+  const getProductTitle = (product: ProductItem) =>
+    isFa ? (product.titleFa || product.titleEn || '') : (product.titleEn || product.titleFa || '');
+  const getProductDesc = (product: ProductItem) =>
+    (isFa ? product.descriptionFa : (product.descriptionEn || product.descriptionFa))?.trim() || '';
+  const getCategoryTitle = (cat: (typeof activeCategories)[number]) =>
+    isFa ? (cat.nameFa || cat.nameEn || cat.slug) : (cat.nameEn || cat.nameFa || cat.slug);
+  const getBrandTitle = (profile: (typeof allActiveBrands)[number]) =>
+    isFa ? (profile.displayName || profile.displayNameEn || '') : (profile.displayNameEn || profile.displayName || '');
+
   return (
-    <main dir="rtl" className="lang-fa min-h-screen bg-[#f7f6f2] text-[#25332d]">
-      <SEO category="decor" language="fa" seoEntityType="page" seoEntityKey="/dotkala" />
+    <main dir={dir} className={`${isFa ? 'lang-fa' : 'lang-en'} min-h-screen bg-[#f7f6f2] text-[#25332d]`}>
+      <SEO category="decor" language={language} seoEntityType="page" seoEntityKey="/dotkala" />
       <header className={`sticky top-0 z-20 border-b border-[#e6e9e2] bg-[#f7f6f2]/95 backdrop-blur-md ${getScrollHeaderClass(isHeaderVisible)}`}>
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-4 sm:px-8 lg:px-12">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-8 lg:px-12">
           <a
             href="/"
+            onClick={(e) => handleLinkClick('/', e)}
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
-            aria-label={`بازگشت به صفحه اصلی ${siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX'}`}
+            aria-label={
+              isFa
+                ? `بازگشت به صفحه اصلی ${siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX'}`
+                : `Back to ${siteSettings.brandNameEn || siteSettings.brandNameFa || 'dotVisionX'} home`
+            }
           >
             <img
               src={resolveSiteBrandLogo(siteSettings)}
-              alt={`لوگوی ${siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX'}`}
+              alt={`${isFa ? 'لوگوی' : 'Logo of'} ${isFa ? (siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX') : (siteSettings.brandNameEn || siteSettings.brandNameFa || 'dotVisionX')}`}
               width={40}
               height={40}
               decoding="async"
@@ -386,29 +418,29 @@ export default function DecorGateway({
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
             <span className="hidden sm:inline">
-              {siteSettings.brandNameEn || siteSettings.brandNameFa || 'dotVisionX'}
+              {isFa ? (siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX') : (siteSettings.brandNameEn || siteSettings.brandNameFa || 'dotVisionX')}
             </span>
           </a>
-          <nav aria-label="بخش‌های پاساژ" className="hidden items-center gap-5 text-xs font-bold text-[#617068] md:flex">
+          <nav aria-label={isFa ? 'بخش‌های پاساژ' : 'Mall sections'} className="hidden items-center gap-5 text-xs font-bold text-[#617068] md:flex">
             {showCategoriesSection && (
-              <a href="#categories" className="hover:text-[#263c35]">
-                دسته‌ها
+              <a href="#categories" className="hover:text-[#263c35] whitespace-nowrap">
+                {isFa ? 'دسته‌ها' : 'Categories'}
               </a>
             )}
             {showBrandsSection && (
-              <a href="#brands" className="hover:text-[#263c35]">
-                فروشگاه‌ها
+              <a href="#brands" className="hover:text-[#263c35] whitespace-nowrap">
+                {isFa ? 'فروشگاه‌ها' : 'Stores'}
               </a>
             )}
-            <a href="#best-products" className="hover:text-[#263c35]">
-              برترین‌ها
+            <a href="#best-products" className="hover:text-[#263c35] whitespace-nowrap">
+              {isFa ? 'برترین‌ها' : 'Top Rated'}
             </a>
-            <a href="/contact" onClick={(e) => handleLinkClick('/contact', e)} className="hover:text-[#263c35]">
-              تماس
+            <a href="/contact" onClick={(e) => handleLinkClick('/contact', e)} className="hover:text-[#263c35] whitespace-nowrap">
+              {isFa ? 'تماس' : 'Contact'}
             </a>
           </nav>
 
-          <TopHeaderTools language="fa" onOpenCart={onOpenCart} />
+          <TopHeaderTools language={language} onOpenCart={onOpenCart} />
         </div>
       </header>
 
@@ -420,10 +452,16 @@ export default function DecorGateway({
           <section id="categories" className="scroll-mt-24 pt-14 sm:pt-20">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <span className="text-xs font-bold text-[#a18b67]">انتخاب از میان دسته‌ها</span>
-                <h2 className="mt-3 text-2xl font-black sm:text-3xl">دنبال چه محصولی هستید؟</h2>
+                <span className="text-xs font-bold text-[#a18b67]">
+                  {isFa ? 'انتخاب از میان دسته‌ها' : 'Browse by Category'}
+                </span>
+                <h2 className="mt-3 text-2xl font-black sm:text-3xl">
+                  {isFa ? 'دنبال چه محصولی هستید؟' : 'What Are You Looking For?'}
+                </h2>
                 <p className="mt-3 text-sm leading-7 text-[#78877e]">
-                  از بین محصولات فروشگاه‌های همکار، دسته دلخواهتان را انتخاب کنید.
+                  {isFa
+                    ? 'از بین محصولات فروشگاه‌های همکار، دسته دلخواهتان را انتخاب کنید.'
+                    : 'Choose a category from our verified partner stores and try items live in your space.'}
                 </p>
               </div>
               <Layers3 className="hidden text-[#9aae9e] sm:block" size={28} aria-hidden="true" />
@@ -431,7 +469,7 @@ export default function DecorGateway({
 
             {loading && nonEmptyCategories.length === 0 ? (
               <p className="mt-7 rounded-2xl bg-white p-6 text-sm text-[#78877e]" role="status">
-                در حال دریافت دسته‌بندی‌ها...
+                {isFa ? 'در حال دریافت دسته‌بندی‌ها...' : 'Loading categories...'}
               </p>
             ) : (
               <CategoryCarousel
@@ -440,25 +478,27 @@ export default function DecorGateway({
               >
                 {nonEmptyCategories.map((cat) => {
                   const sources = images.category(cat.slug);
-                  const fallbackDesc = BASE_TYPE_LABELS.find((b) => b.id === cat.baseType)?.fa || '';
-                  const desc = cat.descriptionFa || fallbackDesc;
+                  const baseTypeInfo = BASE_TYPE_LABELS.find((b) => b.id === cat.baseType);
+                  const fallbackDesc = isFa ? (baseTypeInfo?.fa || '') : (baseTypeInfo?.en || baseTypeInfo?.fa || '');
+                  const desc = isFa ? (cat.descriptionFa || fallbackDesc) : (cat.descriptionEn || fallbackDesc);
+                  const catName = getCategoryTitle(cat);
                   return (
                     <button
                       type="button"
                       key={cat.slug}
                       onClick={() => onSelectCategory(cat.slug)}
-                      className="group flex flex-col w-full snap-start overflow-hidden rounded-[20px] border border-[#e6e9e2] bg-white text-right transition sm:w-[calc(33.333%-11px)] sm:shrink-0 lg:w-[calc(25%-12px)] hover:-translate-y-1 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8a7651] cursor-pointer"
+                      className="group flex flex-col w-full snap-start overflow-hidden rounded-[20px] border border-[#e6e9e2] bg-white text-start transition sm:w-[calc(33.333%-11px)] sm:shrink-0 lg:w-[calc(25%-12px)] hover:-translate-y-1 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8a7651] cursor-pointer"
                     >
                       <span className="relative block h-28 w-full shrink-0 overflow-hidden bg-[#e9eee7] sm:h-48">
                         <span className="flex h-full w-full items-center justify-center">
-                          <PreviewImage sources={sources} fallback="category" label={cat.nameFa || cat.nameEn || cat.slug} />
+                          <PreviewImage sources={sources} fallback="category" label={catName} />
                         </span>
-                        <span className="absolute left-2.5 top-2.5 rounded-full bg-white/90 p-1.5 sm:p-2 text-[#40574b]">
-                          <ArrowUpLeft size={14} aria-hidden="true" />
+                        <span className="absolute end-2.5 top-2.5 rounded-full bg-white/90 p-1.5 sm:p-2 text-[#40574b]">
+                          <CornerArrow size={14} aria-hidden="true" />
                         </span>
                       </span>
                       <span className="block w-full shrink-0 p-3 sm:p-5 bg-white">
-                        <span className="block text-xs font-black sm:text-base leading-snug text-[#1e2a24]">{cat.nameFa || cat.nameEn || cat.slug}</span>
+                        <span className="block text-xs font-black sm:text-base leading-snug text-[#1e2a24]">{catName}</span>
                         <span className="mt-1 sm:mt-2 block text-[11px] sm:text-xs leading-5 sm:leading-6 text-[#8a978f] line-clamp-2">
                           {desc}
                         </span>
@@ -476,17 +516,23 @@ export default function DecorGateway({
           <section id="brands" className="scroll-mt-24 pt-16 sm:pt-20">
             <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
               <div>
-                <span className="text-xs font-bold text-[#a18b67]">گردشی در پاساژ</span>
-                <h2 className="mt-3 text-2xl font-black sm:text-3xl">از فروشگاه‌ها دیدن کنید</h2>
+                <span className="text-xs font-bold text-[#a18b67]">
+                  {isFa ? 'گردشی در پاساژ' : 'Walk the Mall'}
+                </span>
+                <h2 className="mt-3 text-2xl font-black sm:text-3xl">
+                  {isFa ? 'از فروشگاه‌ها دیدن کنید' : 'Explore Partner Stores'}
+                </h2>
                 <p className="mt-3 text-sm leading-7 text-[#78877e]">
-                  غرفه‌ها و محصولات برندهای همکار را از نزدیک بشناسید.
+                  {isFa
+                    ? 'غرفه‌ها و محصولات برندهای همکار را از نزدیک بشناسید.'
+                    : 'Discover verified ateliers, workshops, and curated showrooms.'}
                 </p>
               </div>
               <label className="relative block w-full sm:w-64">
-                <span className="sr-only">جست‌وجوی فروشگاه</span>
+                <span className="sr-only">{isFa ? 'جست‌وجوی فروشگاه' : 'Search stores'}</span>
                 <Search
                   size={17}
-                  className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#8b9a91]"
+                  className="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[#8b9a91]"
                   aria-hidden="true"
                 />
                 <input
@@ -496,22 +542,22 @@ export default function DecorGateway({
                     setSearch(sanitizeTypedInput(event.target.value, { maxLength: INPUT_LIMITS.search }));
                     setBrandPage(0);
                   }}
-                  placeholder="جست‌وجوی فروشگاه"
-                  className="w-full rounded-full border border-[#dfe5dd] bg-white py-3 pl-4 pr-11 text-sm outline-none focus:border-[#708f7c]"
+                  placeholder={isFa ? 'جست‌وجوی فروشگاه' : 'Search stores'}
+                  className="w-full rounded-full border border-[#dfe5dd] bg-white py-3 ps-11 pe-4 text-sm outline-none focus:border-[#708f7c]"
                 />
               </label>
             </div>
 
             {loading ? (
               <p className="mt-7 rounded-2xl bg-white p-6 text-sm text-[#78877e]" role="status">
-                در حال دریافت فروشگاه‌ها...
+                {isFa ? 'در حال دریافت فروشگاه‌ها...' : 'Loading stores...'}
               </p>
             ) : brands.length === 0 ? (
               <p
                 className="mt-7 rounded-2xl border border-dashed border-[#d9e1d8] bg-white p-6 text-sm leading-7 text-[#78877e]"
                 role="status"
               >
-                فروشگاهی با این نام پیدا نشد.
+                {isFa ? 'فروشگاهی با این نام پیدا نشد.' : 'No stores matched that search.'}
               </p>
             ) : (
               <div
@@ -534,10 +580,10 @@ export default function DecorGateway({
                     Math.abs(touch.clientX - touchStart.current.x) >
                       Math.abs(touch.clientY - touchStart.current.y)
                   ) {
-                    setBrandPage(
-                      (currentBrandPage + (touch.clientX > touchStart.current.x ? 1 : -1) + brandPages) %
-                        brandPages
-                    );
+                    const swipeStep = isFa
+                      ? (touch.clientX > touchStart.current.x ? 1 : -1)
+                      : (touch.clientX < touchStart.current.x ? 1 : -1);
+                    setBrandPage((currentBrandPage + swipeStep + brandPages) % brandPages);
                   }
                   touchStart.current = null;
                 }}
@@ -545,25 +591,26 @@ export default function DecorGateway({
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={`${currentBrandPage}-${brandsPerPage}`}
-                    initial={{ opacity: 0, x: reducedMotion ? 0 : -12 }}
+                    initial={{ opacity: 0, x: reducedMotion ? 0 : (isFa ? -12 : 12) }}
                     animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: reducedMotion ? 0 : 12 }}
+                    exit={{ opacity: 0, x: reducedMotion ? 0 : (isFa ? 12 : -12) }}
                     transition={{ duration: reducedMotion ? 0 : 0.2 }}
                     className="mt-7 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
                   >
                     {brands
                       .slice(currentBrandPage * brandsPerPage, currentBrandPage * brandsPerPage + brandsPerPage)
                       .map((brand) => {
+                        const brandLabel = getBrandTitle(brand);
                         const sources = images.seller(brand.uid, brand.displayName);
                         return (
                           <button
                             type="button"
                             key={brand.uid}
                             onClick={() => onSelectBrand(brand.displayName)}
-                            className="group overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
+                            className="group overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-start transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
                           >
                             <span className="relative flex h-32 items-center justify-center overflow-hidden bg-[#e9eee7] sm:h-44">
-                              <PreviewImage sources={sources} fallback="store" label={brand.displayName} />
+                              <PreviewImage sources={sources} fallback="store" label={brandLabel} />
                             </span>
                             <span className="flex items-center gap-2.5 sm:gap-3 p-3 sm:p-4">
                               <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#f2f5ef]">
@@ -575,7 +622,7 @@ export default function DecorGateway({
                                     defaultWidth={160}
                                     sizes="40px"
                                     onError={(event) => {
-                                      logImageError(brand.companyLogo || '', 'logo', brand.displayName);
+                                      logImageError(brand.companyLogo || '', 'logo', brandLabel);
                                       event.currentTarget.style.visibility = 'hidden';
                                     }}
                                     className="h-full w-full object-contain p-1"
@@ -586,13 +633,13 @@ export default function DecorGateway({
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-xs sm:text-sm font-black">
-                                  {brand.displayName}
+                                  {brandLabel}
                                 </span>
                                 <span className="mt-0.5 sm:mt-1 block truncate text-[11px] sm:text-xs text-[#91a096]">
-                                  {brand.companySlogan || 'مشاهده غرفه'}
+                                  {brand.companySlogan || (isFa ? 'مشاهده غرفه' : 'Visit showroom')}
                                 </span>
                               </span>
-                              <ArrowLeft size={15} className="shrink-0 text-[#9aada0]" aria-hidden="true" />
+                              <DirectionalArrow size={15} className="shrink-0 text-[#9aada0]" aria-hidden="true" />
                             </span>
                           </button>
                         );
@@ -604,14 +651,19 @@ export default function DecorGateway({
                   {brandPages > 1 && (
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs text-[#78877e] tabular-nums" aria-live="polite">
-                        صفحه {(currentBrandPage + 1).toLocaleString('fa-IR')} از{' '}
-                        {brandPages.toLocaleString('fa-IR')}
+                        {isFa
+                          ? `صفحه ${formatLocalizedNumber(currentBrandPage + 1, language)} از ${formatLocalizedNumber(brandPages, language)}`
+                          : `Page ${formatLocalizedNumber(currentBrandPage + 1, language)} of ${formatLocalizedNumber(brandPages, language)}`}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setBrandsPaused((value) => !value)}
-                          aria-label={brandsPaused ? 'پخش خودکار فروشگاه‌ها' : 'توقف چرخش فروشگاه‌ها'}
+                          aria-label={
+                            brandsPaused
+                              ? (isFa ? 'پخش خودکار فروشگاه‌ها' : 'Resume store rotation')
+                              : (isFa ? 'توقف چرخش فروشگاه‌ها' : 'Pause store rotation')
+                          }
                           className="flex h-10 w-10 items-center justify-center rounded-full border border-[#d7ded7] bg-white text-[#304b3d] hover:bg-[#edf2ea] transition cursor-pointer"
                         >
                           {brandsPaused ? <Play size={15} /> : <Pause size={15} />}
@@ -622,10 +674,10 @@ export default function DecorGateway({
                             setBrandsPaused(true);
                             setBrandPage((currentBrandPage - 1 + brandPages) % brandPages);
                           }}
-                          aria-label="صفحه قبلی فروشگاه‌ها"
+                          aria-label={isFa ? 'صفحه قبلی فروشگاه‌ها' : 'Previous stores page'}
                           className="flex h-10 w-10 items-center justify-center rounded-full border border-[#d7ded7] bg-white text-[#304b3d] hover:bg-[#edf2ea] transition cursor-pointer"
                         >
-                          <ChevronRight size={18} />
+                          <PrevChevron size={18} />
                         </button>
                         <button
                           type="button"
@@ -633,10 +685,10 @@ export default function DecorGateway({
                             setBrandsPaused(true);
                             setBrandPage((currentBrandPage + 1) % brandPages);
                           }}
-                          aria-label="صفحه بعدی فروشگاه‌ها"
+                          aria-label={isFa ? 'صفحه بعدی فروشگاه‌ها' : 'Next stores page'}
                           className="flex h-10 w-10 items-center justify-center rounded-full border border-[#d7ded7] bg-white text-[#304b3d] hover:bg-[#edf2ea] transition cursor-pointer"
                         >
-                          <ChevronLeft size={18} />
+                          <NextChevron size={18} />
                         </button>
                       </div>
                     </div>
@@ -650,7 +702,9 @@ export default function DecorGateway({
                     >
                       <Store size={15} />
                       <span>
-                        مشاهده همه فروشگاه‌ها ({allActiveBrands.length.toLocaleString('fa-IR')})
+                        {isFa
+                          ? `مشاهده همه فروشگاه‌ها (${formatLocalizedNumber(allActiveBrands.length, language)})`
+                          : `View All Stores (${formatLocalizedNumber(allActiveBrands.length, language)})`}
                       </span>
                     </button>
                   </div>
@@ -664,10 +718,16 @@ export default function DecorGateway({
         <section id="best-products" className="scroll-mt-24 pt-16 sm:pt-20">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <span className="text-xs font-bold text-[#a18b67]">از غرفه‌های همکار</span>
-              <h2 className="mt-3 text-2xl font-black sm:text-3xl">محصولات با بالاترین امتیاز</h2>
+              <span className="text-xs font-bold text-[#a18b67]">
+                {isFa ? 'از غرفه‌های همکار' : 'From Partner Showrooms'}
+              </span>
+              <h2 className="mt-3 text-2xl font-black sm:text-3xl">
+                {isFa ? 'محصولات با بالاترین امتیاز' : 'Top-Rated Products'}
+              </h2>
               <p className="mt-2 text-sm leading-7 text-[#78877e]">
-                منتخب محبوب‌ترین طرح‌ها برای مشاهده مشخصات و پرو در فضای واقعی.
+                {isFa
+                  ? 'منتخب محبوب‌ترین طرح‌ها برای مشاهده مشخصات و پرو در فضای واقعی.'
+                  : 'Curated community favorites ready for specs inspection and live room preview.'}
               </p>
             </div>
           </div>
@@ -681,51 +741,59 @@ export default function DecorGateway({
                   const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(product, categories), categories);
                   const hasPrice =
                     product.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0;
+                  const pTitle = getProductTitle(product);
+                  const pDesc = getProductDesc(product);
+                  const catLabel = catDef ? (isFa ? (catDef.nameFa || catDef.nameEn) : (catDef.nameEn || catDef.nameFa)) : '';
                   return (
                     <button
                       type="button"
                       key={product.id}
                       onClick={() => onOpenProduct(product)}
-                      className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
+                      className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-start transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
                     >
                       {!rules.priceInquiryOnly && disc.hasDiscount && (
                         <span className="absolute start-2.5 top-2.5 z-10 rounded-lg bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white shadow-sm tabular-nums">
-                          {disc.discountPercent.toLocaleString('fa-IR')}٪ تخفیف
+                          {isFa
+                            ? `${formatLocalizedNumber(disc.discountPercent, language)}٪ تخفیف`
+                            : `${formatLocalizedNumber(disc.discountPercent, language)}% OFF`}
                         </span>
                       )}
-                      {catDef?.nameFa && (
+                      {catLabel && (
                         <span className="absolute end-2.5 top-2.5 z-10 rounded-lg border border-[#dce4db] bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#304b3d] backdrop-blur-xs">
-                          {catDef.nameFa}
+                          {catLabel}
                         </span>
                       )}
                       <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[#e9eee7]">
-                        <PreviewImage sources={[product.imageUrl]} fallback="category" label={product.titleFa} />
+                        <PreviewImage sources={[product.imageUrl]} fallback="category" label={pTitle} />
                       </span>
                       <span className="flex flex-1 flex-col justify-between p-3.5 sm:p-4">
                         <span>
                           <span className="block truncate text-[11px] font-medium text-[#78877e]">
-                            {product.sellerName || `غرفه همکار ${siteSettings.brandNameFa || 'dotVisionX'}`}
+                            {product.sellerName ||
+                              (isFa
+                                ? `غرفه همکار ${siteSettings.brandNameFa || 'dotVisionX'}`
+                                : `Partner Showroom · ${siteSettings.brandNameEn || 'dotVisionX'}`)}
                           </span>
                           <span className="mt-1 block truncate text-xs sm:text-sm font-black text-[#1e2a24]">
-                            {product.titleFa}
+                            {pTitle}
                           </span>
-                          {product.descriptionFa?.trim() && (
+                          {pDesc && (
                             <span className="mt-1.5 block text-[11px] leading-5 text-[#697870] line-clamp-2">
-                              {product.descriptionFa.trim()}
+                              {pDesc}
                             </span>
                           )}
                         </span>
                         {rules.priceInquiryOnly || !hasPrice ? (
                           <span className="mt-2 inline-block self-start rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                            استعلام قیمت
+                            {isFa ? 'استعلام قیمت' : 'Price on inquiry'}
                           </span>
                         ) : disc.hasDiscount && disc.finalPrice != null ? (
                           <span className="mt-2 block text-xs font-black text-rose-700 tabular-nums">
-                            {disc.finalPrice.toLocaleString('fa-IR')} تومان
+                            {formatLocalizedPrice(disc.finalPrice, language)}
                           </span>
                         ) : (
                           <span className="mt-2 block text-xs font-bold text-[#304b3d] tabular-nums">
-                            {Number(product.price).toLocaleString('fa-IR')} تومان
+                            {formatLocalizedPrice(Number(product.price), language)}
                           </span>
                         )}
                       </span>
@@ -740,14 +808,16 @@ export default function DecorGateway({
                   onClick={onOpenBestProducts}
                   className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#304b3d] bg-white px-6 py-2 text-xs font-black text-[#304b3d] shadow-xs hover:bg-[#304b3d] hover:text-white transition cursor-pointer"
                 >
-                  <span>مشاهده همه محصولات برتر</span>
-                  <ArrowLeft size={15} aria-hidden="true" />
+                  <span>{isFa ? 'مشاهده همه محصولات برتر' : 'View All Top-Rated Products'}</span>
+                  <DirectionalArrow size={15} aria-hidden="true" />
                 </button>
               </div>
             </div>
           ) : (
             <p className="mt-5 text-sm text-[#78877e]">
-              {loading ? 'در حال دریافت محصولات…' : 'در حال حاضر تصویری برای نمایش وجود ندارد.'}
+              {loading
+                ? (isFa ? 'در حال دریافت محصولات…' : 'Loading products…')
+                : (isFa ? 'در حال حاضر تصویری برای نمایش وجود ندارد.' : 'No featured products available yet.')}
             </p>
           )}
         </section>
@@ -757,10 +827,16 @@ export default function DecorGateway({
           <section id="recently-viewed" className="scroll-mt-24 pt-14 sm:pt-16">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <span className="text-xs font-bold text-[#a18b67]">ادامه بررسی انتخاب‌های شما</span>
-                <h2 className="mt-2 text-2xl font-black sm:text-3xl">بازدیدهای اخیر شما</h2>
+                <span className="text-xs font-bold text-[#a18b67]">
+                  {isFa ? 'ادامه بررسی انتخاب‌های شما' : 'Continue Browsing'}
+                </span>
+                <h2 className="mt-2 text-2xl font-black sm:text-3xl">
+                  {isFa ? 'بازدیدهای اخیر شما' : 'Recently Viewed'}
+                </h2>
                 <p className="mt-2 text-sm leading-7 text-[#78877e]">
-                  طرح‌ها و محصولاتی که اخیراً مشاهده کرده‌اید برای دسترسی سریع و مقایسه آسان‌تر.
+                  {isFa
+                    ? 'طرح‌ها و محصولاتی که اخیراً مشاهده کرده‌اید برای دسترسی سریع و مقایسه آسان‌تر.'
+                    : 'Designs and pieces you recently inspected for quick access and easy comparison.'}
                 </p>
               </div>
             </div>
@@ -772,46 +848,50 @@ export default function DecorGateway({
                 const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(product, categories), categories);
                 const hasPrice =
                   product.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0;
+                const pTitle = getProductTitle(product);
+                const pDesc = getProductDesc(product);
+                const catLabel = catDef ? (isFa ? (catDef.nameFa || catDef.nameEn) : (catDef.nameEn || catDef.nameFa)) : '';
                 return (
                   <button
                     type="button"
                     key={product.id}
                     onClick={() => onOpenProduct(product)}
-                    className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
+                    className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-start transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
                   >
-                    {catDef?.nameFa && (
+                    {catLabel && (
                       <span className="absolute end-2.5 top-2.5 z-10 rounded-lg border border-[#dce4db] bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#304b3d]">
-                        {catDef.nameFa}
+                        {catLabel}
                       </span>
                     )}
                     <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[#e9eee7]">
-                      <PreviewImage sources={[product.imageUrl]} fallback="category" label={product.titleFa} />
+                      <PreviewImage sources={[product.imageUrl]} fallback="category" label={pTitle} />
                     </span>
                     <span className="flex flex-1 flex-col justify-between p-3.5 sm:p-4">
                       <span>
                         <span className="block truncate text-[11px] font-medium text-[#78877e]">
-                          {product.sellerName || siteSettings.brandNameFa || 'dotVisionX'}
+                          {product.sellerName ||
+                            (isFa ? (siteSettings.brandNameFa || 'dotVisionX') : (siteSettings.brandNameEn || 'dotVisionX'))}
                         </span>
                         <span className="mt-1 block truncate text-xs sm:text-sm font-black text-[#1e2a24]">
-                          {product.titleFa}
+                          {pTitle}
                         </span>
-                        {product.descriptionFa?.trim() && (
+                        {pDesc && (
                           <span className="mt-1.5 block text-[11px] leading-5 text-[#697870] line-clamp-2">
-                            {product.descriptionFa.trim()}
+                            {pDesc}
                           </span>
                         )}
                       </span>
                       {rules.priceInquiryOnly || !hasPrice ? (
                         <span className="mt-2 inline-block self-start rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                          استعلام قیمت
+                          {isFa ? 'استعلام قیمت' : 'Price on inquiry'}
                         </span>
                       ) : disc.hasDiscount && disc.finalPrice != null ? (
                         <span className="mt-2 block text-xs font-black text-rose-700 tabular-nums">
-                          {disc.finalPrice.toLocaleString('fa-IR')} تومان
+                          {formatLocalizedPrice(disc.finalPrice, language)}
                         </span>
                       ) : (
                         <span className="mt-2 block text-xs font-bold text-[#304b3d] tabular-nums">
-                          {Number(product.price).toLocaleString('fa-IR')} تومان
+                          {formatLocalizedPrice(Number(product.price), language)}
                         </span>
                       )}
                     </span>
@@ -823,14 +903,14 @@ export default function DecorGateway({
         )}
       </div>
 
-      {/* Modal: View All Categories (Sorted alphabetically in Persian + smart search across categories/products/hashtags + clean card layout) */}
+      {/* Modal: View All Categories */}
       {showAllCategoriesModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
           onClick={() => setShowAllCategoriesModal(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="همه دسته‌بندی‌ها"
+          aria-label={isFa ? 'همه دسته‌بندی‌ها' : 'All categories'}
         >
           <div
             className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-[26px] border border-[#dce4db] bg-[#f7f6f2] shadow-2xl"
@@ -838,17 +918,20 @@ export default function DecorGateway({
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e7df] bg-white px-5 py-4">
               <div>
-                <h3 className="text-base font-black text-[#1e2a24]">تمام دسته‌بندی‌های پاساژ</h3>
+                <h3 className="text-base font-black text-[#1e2a24]">
+                  {isFa ? 'تمام دسته‌بندی‌های پاساژ' : 'All Mall Categories'}
+                </h3>
                 <p className="mt-0.5 text-xs text-[#78877e] tabular-nums">
-                  {modalFilteredCategories.length.toLocaleString('fa-IR')} از{' '}
-                  {sortedAlphabeticalCategories.length.toLocaleString('fa-IR')} دسته‌بندی (مرتب‌سازی الفبایی)
+                  {isFa
+                    ? `${formatLocalizedNumber(modalFilteredCategories.length, language)} از ${formatLocalizedNumber(sortedAlphabeticalCategories.length, language)} دسته‌بندی (مرتب‌سازی الفبایی)`
+                    : `${formatLocalizedNumber(modalFilteredCategories.length, language)} of ${formatLocalizedNumber(sortedAlphabeticalCategories.length, language)} categories (alphabetical)`}
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative">
                   <Search
                     size={15}
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#8b9a91]"
+                    className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-[#8b9a91]"
                   />
                   <input
                     value={allCategoriesSearch}
@@ -856,14 +939,14 @@ export default function DecorGateway({
                     onChange={(e) =>
                       setAllCategoriesSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))
                     }
-                    placeholder="جستجوی دسته، محصول یا هشتگ..."
-                    className="h-10 w-44 sm:w-60 rounded-full border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 text-xs outline-none focus:border-[#304b3d]"
+                    placeholder={isFa ? 'جستجوی دسته، محصول یا هشتگ...' : 'Search categories, products, tags...'}
+                    className="h-10 w-44 sm:w-60 rounded-full border border-[#dce4db] bg-[#f7f6f2] ps-9 pe-3 text-xs outline-none focus:border-[#304b3d]"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAllCategoriesModal(false)}
-                  aria-label="بستن"
+                  aria-label={isFa ? 'بستن' : 'Close'}
                   className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dce4db] bg-[#f7f6f2] text-[#304b3d] hover:bg-[#edf2ea] cursor-pointer"
                 >
                   <X size={18} />
@@ -873,15 +956,18 @@ export default function DecorGateway({
 
             {modalFilteredCategories.length === 0 ? (
               <div className="p-10 text-center text-xs text-[#78877e]">
-                دسته‌بندی یا محصولی مطابق عبارت جستجو پیدا نشد.
+                {isFa
+                  ? 'دسته‌بندی یا محصولی مطابق عبارت جستجو پیدا نشد.'
+                  : 'No category or product matched your search.'}
               </div>
             ) : (
               <div className="grid grid-cols-2 auto-rows-max gap-3 overflow-y-auto flex-1 min-h-0 content-start p-4 sm:p-5 sm:grid-cols-3">
                 {modalFilteredCategories.map((cat) => {
                   const sources = images.category(cat.slug);
-                  const fallbackDesc = BASE_TYPE_LABELS.find((b) => b.id === cat.baseType)?.fa || '';
-                  const desc = cat.descriptionFa || fallbackDesc;
-                  const title = cat.nameFa || cat.nameEn || cat.slug;
+                  const baseTypeInfo = BASE_TYPE_LABELS.find((b) => b.id === cat.baseType);
+                  const fallbackDesc = isFa ? (baseTypeInfo?.fa || '') : (baseTypeInfo?.en || baseTypeInfo?.fa || '');
+                  const desc = isFa ? (cat.descriptionFa || fallbackDesc) : (cat.descriptionEn || fallbackDesc);
+                  const title = getCategoryTitle(cat);
                   return (
                     <button
                       type="button"
@@ -890,7 +976,7 @@ export default function DecorGateway({
                         setShowAllCategoriesModal(false);
                         onSelectCategory(cat.slug);
                       }}
-                      className="group flex w-full flex-col overflow-hidden rounded-2xl border border-[#e3e9e1] bg-white text-right transition hover:border-[#304b3d] hover:shadow-md cursor-pointer"
+                      className="group flex w-full flex-col overflow-hidden rounded-2xl border border-[#e3e9e1] bg-white text-start transition hover:border-[#304b3d] hover:shadow-md cursor-pointer"
                     >
                       <span className="block h-24 sm:h-28 w-full shrink-0 overflow-hidden bg-[#e9eee7]">
                         <span className="flex h-full w-full items-center justify-center">
@@ -912,14 +998,14 @@ export default function DecorGateway({
         </div>
       )}
 
-      {/* Modal: View All Stores (Category filter bar + smart search + registered store logo showcase + sortOrder) */}
+      {/* Modal: View All Stores */}
       {showAllStoresModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
           onClick={() => setShowAllStoresModal(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="همه فروشگاه‌ها"
+          aria-label={isFa ? 'همه فروشگاه‌ها' : 'All stores'}
         >
           <div
             className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-[26px] border border-[#dce4db] bg-[#f7f6f2] shadow-2xl"
@@ -928,17 +1014,20 @@ export default function DecorGateway({
             <div className="border-b border-[#e2e7df] bg-white px-5 py-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-black text-[#1e2a24]">تمام فروشگاه‌ها و برندهای همکار</h3>
+                  <h3 className="text-base font-black text-[#1e2a24]">
+                    {isFa ? 'تمام فروشگاه‌ها و برندهای همکار' : 'All Partner Stores & Brands'}
+                  </h3>
                   <p className="mt-0.5 text-xs text-[#78877e] tabular-nums">
-                    {modalFilteredBrands.length.toLocaleString('fa-IR')} از{' '}
-                    {allActiveBrands.length.toLocaleString('fa-IR')} غرفه فعال
+                    {isFa
+                      ? `${formatLocalizedNumber(modalFilteredBrands.length, language)} از ${formatLocalizedNumber(allActiveBrands.length, language)} غرفه فعال`
+                      : `${formatLocalizedNumber(modalFilteredBrands.length, language)} of ${formatLocalizedNumber(allActiveBrands.length, language)} active stores`}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="relative">
                     <Search
                       size={15}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#8b9a91]"
+                      className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-[#8b9a91]"
                     />
                     <input
                       value={allStoresSearch}
@@ -946,14 +1035,14 @@ export default function DecorGateway({
                       onChange={(e) =>
                         setAllStoresSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))
                       }
-                      placeholder="جستجوی فروشگاه، کالا، دسته یا هشتگ..."
-                      className="h-10 w-48 sm:w-64 rounded-full border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 text-xs outline-none focus:border-[#304b3d]"
+                      placeholder={isFa ? 'جستجوی فروشگاه، کالا، دسته یا هشتگ...' : 'Search stores, products, categories...'}
+                      className="h-10 w-48 sm:w-64 rounded-full border border-[#dce4db] bg-[#f7f6f2] ps-9 pe-3 text-xs outline-none focus:border-[#304b3d]"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowAllStoresModal(false)}
-                    aria-label="بستن"
+                    aria-label={isFa ? 'بستن' : 'Close'}
                     className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dce4db] bg-[#f7f6f2] text-[#304b3d] hover:bg-[#edf2ea] cursor-pointer"
                   >
                     <X size={18} />
@@ -973,7 +1062,7 @@ export default function DecorGateway({
                         : 'border-[#dce4db] bg-[#f7f6f2] text-[#4c5e56] hover:border-[#304b3d]'
                     }`}
                   >
-                    همه دسته‌ها
+                    {isFa ? 'همه دسته‌ها' : 'All categories'}
                   </button>
                   {sortedAlphabeticalCategories.map((cat) => {
                     const active = selectedModalStoreCat === cat.slug;
@@ -988,7 +1077,7 @@ export default function DecorGateway({
                             : 'border-[#dce4db] bg-[#f7f6f2] text-[#4c5e56] hover:border-[#304b3d]'
                         }`}
                       >
-                        {cat.nameFa}
+                        {getCategoryTitle(cat)}
                       </button>
                     );
                   })}
@@ -998,11 +1087,14 @@ export default function DecorGateway({
 
             {modalFilteredBrands.length === 0 ? (
               <div className="p-10 text-center text-xs text-[#78877e]">
-                فروشگاهی با این دسته‌بندی یا عبارت جستجو یافت نشد.
+                {isFa
+                  ? 'فروشگاهی با این دسته‌بندی یا عبارت جستجو یافت نشد.'
+                  : 'No stores matched that category or search term.'}
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3 overflow-y-auto p-5 sm:grid-cols-3 lg:grid-cols-4">
                 {modalFilteredBrands.map((brand) => {
+                  const brandLabel = getBrandTitle(brand);
                   return (
                     <button
                       type="button"
@@ -1017,7 +1109,7 @@ export default function DecorGateway({
                         {brand.companyLogo ? (
                           <ResponsiveImage
                             src={brand.companyLogo}
-                            alt={brand.displayName}
+                            alt={brandLabel}
                             widths={[160, 320]}
                             defaultWidth={320}
                             sizes="160px"
@@ -1029,12 +1121,12 @@ export default function DecorGateway({
                           </div>
                         )}
                       </span>
-                      <span className="block p-3 text-right w-full">
+                      <span className="block p-3 text-start w-full">
                         <span className="block truncate text-xs font-black text-[#1e2a24]">
-                          {brand.displayName}
+                          {brandLabel}
                         </span>
                         <span className="mt-0.5 block truncate text-[10px] text-[#78877e]">
-                          {brand.companySlogan || 'مشاهده غرفه و محصولات'}
+                          {brand.companySlogan || (isFa ? 'مشاهده غرفه و محصولات' : 'Visit showroom & catalog')}
                         </span>
                       </span>
                     </button>
@@ -1047,7 +1139,7 @@ export default function DecorGateway({
       )}
 
       <SiteFooter
-        language="fa"
+        language={language}
         onNavigate={(path) => {
           if (onNavigate) onNavigate(path);
           else window.location.href = path;

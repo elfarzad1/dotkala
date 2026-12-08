@@ -551,12 +551,12 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
         {error && (() => {
           const mapped = getFriendlyErrorMessage(error);
           return (
-            <div className="p-3.5 mb-4 text-xs bg-rose-500/10 border border-rose-500/25 rounded-2xl space-y-2 text-right" dir="rtl">
+            <div className={`p-3.5 mb-4 text-xs bg-rose-500/10 border border-rose-500/25 rounded-2xl space-y-2 ${isFa ? 'text-right' : 'text-left'}`} dir={isFa ? 'rtl' : 'ltr'}>
               <div className="flex items-start gap-2 text-rose-800 font-bold leading-relaxed">
                 <span className="shrink-0">⚠️</span>
-                <span>{mapped.farsi}</span>
+                <span>{isFa ? mapped.farsi : mapped.english}</span>
               </div>
-              {mapped.english !== mapped.farsi && (
+              {isFa && mapped.english !== mapped.farsi && (
                 <div className="pt-1.5 border-t border-rose-500/15 text-[10px] text-rose-700/75 font-mono tracking-tight text-left" dir="ltr">
                   <span className="font-semibold">System Error:</span> {error}
                 </div>

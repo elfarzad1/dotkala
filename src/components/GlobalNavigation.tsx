@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpLeft,
+  ArrowUpRight,
   BookOpen,
   Camera,
   Compass,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { useContactMessages } from '../contexts/ContactMessagesContext';
+import { useLanguage } from '../contexts/LanguageContext';
 import { CategoryDefinition } from '../types/database';
 import { productPath, storePath } from '../utils/productPath';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
@@ -33,37 +35,46 @@ import {
   type MobileDockAction,
   type StickyCartDockAction,
 } from '../utils/mobileBottomDock';
+import LanguageSwitcher from './common/LanguageSwitcher';
 
 const MAIN_LINKS = [
-  { path: '/', label: 'صفحه نخست dotVisionX', icon: Home },
-  { path: '/dotkala', label: 'دات‌کالا · پاساژ دکوراسیون', icon: Store },
-  { path: '/dotkala/best-products', label: 'محصولات برتر', icon: Trophy },
-  { path: '/dotkala/studio', label: 'استودیو نمایش سه‌بعدی', icon: Compass },
+  { path: '/', labelFa: 'صفحه نخست dotVisionX', labelEn: 'dotVisionX Home', icon: Home },
+  { path: '/dotkala', labelFa: 'دات‌کالا · پاساژ دکوراسیون', labelEn: 'DotKala · Decor Mall', icon: Store },
+  { path: '/dotkala/best-products', labelFa: 'محصولات برتر', labelEn: 'Top Rated Products', icon: Trophy },
+  { path: '/dotkala/studio', labelFa: 'استودیو نمایش سه‌بعدی', labelEn: '3D Display Studio', icon: Compass },
 ];
 
 const EXPERIENCE_LINKS = [
-  { path: '/final-selection-test', label: 'مقایسه انتخاب نهایی', icon: Layers3 },
-  { path: '/premade-decor', label: 'پرو در دکور آماده', icon: Images },
-  { path: '/rug-expo', label: 'نمایشگاه مجازی ۳بعدی', icon: Grid2X2 },
+  { path: '/final-selection-test', labelFa: 'مقایسه انتخاب نهایی', labelEn: 'Side-by-Side Compare', icon: Layers3 },
+  { path: '/premade-decor', labelFa: 'پرو در دکور آماده', labelEn: 'Try in Room Scene', icon: Images },
+  { path: '/rug-expo', labelFa: 'نمایشگاه مجازی ۳بعدی', labelEn: '3D Virtual Expo', icon: Grid2X2 },
 ];
 
 const INFO_LINKS = [
-  { path: '/about', label: 'درباره dotVisionX', icon: Info },
-  { path: '/contact', label: 'تماس با ما', icon: Phone },
-  { path: '/blog', label: 'مجله تخصصی', icon: BookOpen },
+  { path: '/about', labelFa: 'درباره dotVisionX', labelEn: 'About Us', icon: Info },
+  { path: '/contact', labelFa: 'تماس با ما', labelEn: 'Contact', icon: Phone },
+  { path: '/blog', labelFa: 'مجله تخصصی', labelEn: 'Magazine', icon: BookOpen },
 ];
 
-function getCurrentRouteLabel(pathname: string, categories: CategoryDefinition[]): string {
-  if (pathname === '/about' || pathname === '/about/') return 'درباره ما';
-  if (pathname === '/contact' || pathname === '/contact/') return 'تماس با ما';
-  if (pathname === '/blog' || pathname === '/blog/' || pathname.startsWith('/blog/')) return 'مجله تخصصی';
-  if (pathname === '/dotkala' || pathname === '/dotkala/' || pathname === '/decor' || pathname === '/decor/') return 'دات‌کالا · دکوراسیون';
-  if (pathname.startsWith('/dotkala/best-products') || pathname.startsWith('/decor/best-products')) return 'محصولات برتر';
-  if (pathname === '/dotkala/studio' || pathname === '/decor/studio') return 'استودیو نمایش';
-  if (pathname.startsWith('/cart')) return 'سبد خرید';
-  if (pathname.includes('/rug-expo')) return 'نمایشگاه ۳بعدی';
-  if (pathname.includes('/premade-decor')) return 'دکور آماده';
-  if (pathname.includes('/final-selection-test')) return 'انتخاب نهایی';
+function getCurrentRouteLabel(
+  pathname: string,
+  categories: CategoryDefinition[],
+  isFa: boolean
+): string {
+  if (pathname === '/about' || pathname === '/about/') return isFa ? 'درباره ما' : 'About Us';
+  if (pathname === '/contact' || pathname === '/contact/') return isFa ? 'تماس با ما' : 'Contact';
+  if (pathname === '/blog' || pathname === '/blog/' || pathname.startsWith('/blog/')) return isFa ? 'مجله تخصصی' : 'Magazine';
+  if (pathname === '/dotkala' || pathname === '/dotkala/' || pathname === '/decor' || pathname === '/decor/') {
+    return isFa ? 'دات‌کالا · دکوراسیون' : 'DotKala Mall';
+  }
+  if (pathname.startsWith('/dotkala/best-products') || pathname.startsWith('/decor/best-products')) {
+    return isFa ? 'محصولات برتر' : 'Top Rated';
+  }
+  if (pathname === '/dotkala/studio' || pathname === '/decor/studio') return isFa ? 'استودیو نمایش' : '3D Studio';
+  if (pathname.startsWith('/cart')) return isFa ? 'سبد خرید' : 'Cart';
+  if (pathname.includes('/rug-expo')) return isFa ? 'نمایشگاه ۳بعدی' : '3D Expo';
+  if (pathname.includes('/premade-decor')) return isFa ? 'دکور آماده' : 'Room Scene';
+  if (pathname.includes('/final-selection-test')) return isFa ? 'انتخاب نهایی' : 'Compare';
   const matchedCategory = categories.find(
     (c) =>
       pathname === `/dotkala/dotvisionx/${c.slug}` ||
@@ -73,22 +84,25 @@ function getCurrentRouteLabel(pathname: string, categories: CategoryDefinition[]
       pathname.endsWith(`/${c.slug}`) ||
       pathname.includes(`/${c.slug}/`)
   );
-  if (matchedCategory) return matchedCategory.nameFa;
-  if (pathname.includes('/table-rug')) return 'تابلوفرش';
-  if (pathname.includes('/floor-covering')) return 'کف‌پوش';
-  if (pathname.includes('/wall-covering')) return 'دیوارپوش';
-  if (pathname.includes('/rug')) return 'فرش و قالیچه';
-  if (pathname.startsWith('/store/') || pathname.startsWith('/dotkala/') || pathname.startsWith('/decor/')) return 'غرفه و محصول';
-  return 'دسترسی سریع';
+  if (matchedCategory) return isFa ? matchedCategory.nameFa : matchedCategory.nameEn || matchedCategory.nameFa;
+  if (pathname.includes('/table-rug')) return isFa ? 'تابلوفرش' : 'Tableau Rugs';
+  if (pathname.includes('/floor-covering')) return isFa ? 'کف‌پوش' : 'Flooring';
+  if (pathname.includes('/wall-covering')) return isFa ? 'دیوارپوش' : 'Wall Coverings';
+  if (pathname.includes('/rug')) return isFa ? 'فرش و قالیچه' : 'Rugs';
+  if (pathname.startsWith('/store/') || pathname.startsWith('/dotkala/') || pathname.startsWith('/decor/')) {
+    return isFa ? 'غرفه و محصول' : 'Store & Product';
+  }
+  return isFa ? 'دسترسی سریع' : 'Quick Nav';
 }
 
-function getRoleLabel(role?: string): string {
-  if (role === 'admin') return 'مدیر کل';
-  if (role === 'seller') return 'فروشنده';
-  return 'کاربر';
+function getRoleLabel(role: string | undefined, isFa: boolean): string {
+  if (role === 'admin') return isFa ? 'مدیر کل' : 'Admin';
+  if (role === 'seller') return isFa ? 'فروشنده' : 'Seller';
+  return isFa ? 'کاربر' : 'Member';
 }
 
 export default function GlobalNavigation() {
+  const { isFa, dir } = useLanguage();
   const { allProducts, allUserProfiles, categories, activeCategories, suspendedSellerIdsSet } = useCatalog();
   const { user } = useAuthSession();
   const { openAuthModal } = useAuthModal();
@@ -202,17 +216,25 @@ export default function GlobalNavigation() {
       .filter(
         (p) =>
           isProductPubliclyVisible(p, suspendedSellerIdsSet) &&
-          [p.titleFa, p.titleEn, p.sellerName, p.material, ...(p.tags || [])].some((val) =>
+          [p.titleFa, p.titleEn, p.sellerName, p.sellerNameEn, p.material, ...(p.tags || [])].some((val) =>
             val?.toLowerCase().includes(normalizedQuery)
           )
       )
       .slice(0, 6);
   }, [allProducts, normalizedQuery, suspendedSellerIdsSet]);
 
-  const isRootGateway = (pathname === '/' || pathname === '/index.html') && !search;
+  const cleanSearchParams = useMemo(() => {
+    const params = new URLSearchParams(search);
+    params.delete('lang');
+    return params.toString();
+  }, [search]);
+
+  const isRootGateway = (pathname === '/' || pathname === '/index.html') && !cleanSearchParams;
   if (isSimActive || isRootGateway) return null;
 
-  const routeLabel = getCurrentRouteLabel(pathname, categories);
+  const DirectionArrow = isFa ? ArrowUpLeft : ArrowUpRight;
+  const routeLabel = getCurrentRouteLabel(pathname, categories, isFa);
+  const localeStr = isFa ? 'fa-IR' : 'en-US';
   const chatUnreadBadge = !user
     ? 0
     : user.role === 'admin'
@@ -223,14 +245,18 @@ export default function GlobalNavigation() {
 
   const handleChatButtonClick = () => {
     if (!user) {
-      openAuthModal('برای استفاده از چت و پشتیبانی آنلاین، ابتدا وارد حساب کاربری خود شوید.');
+      openAuthModal(
+        isFa
+          ? 'برای استفاده از چت و پشتیبانی آنلاین، ابتدا وارد حساب کاربری خود شوید.'
+          : 'Please sign in to access live chat and support.'
+      );
       return;
     }
     window.dispatchEvent(new Event('npv-open-chat'));
   };
 
   return (
-    <div dir="rtl">
+    <div dir={dir} className={isFa ? 'lang-fa' : 'lang-en'}>
       {/* Persistent Bottom App Dock (Mobile full-width bar + Desktop floating rounded pill) */}
       <div
         className={`fixed bottom-0 inset-x-0 border-t border-[#dce4db] bg-white/95 backdrop-blur-md shadow-[0_-6px_22px_rgba(24,38,31,0.10)] pb-[env(safe-area-inset-bottom)] transition-colors md:bottom-4 md:left-1/2 md:right-auto md:inset-x-auto md:-translate-x-1/2 md:w-auto md:max-w-[95vw] md:rounded-full md:border md:border-[#dce4db] md:pb-0 md:shadow-[0_14px_38px_rgba(24,38,31,0.16)] ${
@@ -242,14 +268,14 @@ export default function GlobalNavigation() {
             dockAction ? 'gap-1 px-1.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2' : 'gap-1.5 px-2 py-1.5 sm:gap-2.5 sm:px-3.5 sm:py-2'
           }`}
         >
-          {/* Right / Start cluster: Menu, Chat, Account & contextual Live-Room button */}
+          {/* Start cluster: Menu, Chat, Account & contextual Live-Room button */}
           <div className={`flex items-center min-w-0 ${dockAction ? 'gap-1 sm:gap-1.5 md:gap-2' : 'gap-1.5 sm:gap-2'}`}>
             {/* 1. Menu Toggle */}
             <button
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-expanded={menuOpen}
-              aria-label="باز کردن منوی دسته‌بندی‌ها و فروشگاه‌ها"
+              aria-label={isFa ? 'باز کردن منوی دسته‌بندی‌ها و فروشگاه‌ها' : 'Open categories and stores menu'}
               className={`flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center rounded-full bg-[#304b3d] font-bold text-white shadow-sm transition hover:bg-[#243b2f] active:scale-95 cursor-pointer ${
                 dockAction
                   ? 'gap-1 px-2 text-[10.5px] min-[400px]:px-2.5 sm:px-3 sm:text-xs'
@@ -257,14 +283,22 @@ export default function GlobalNavigation() {
               }`}
             >
               <Menu size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
-              <span className="inline whitespace-nowrap">منو</span>
+              <span className="inline whitespace-nowrap">{isFa ? 'منو' : 'Menu'}</span>
             </button>
 
             {/* 2. Chat Button */}
             <button
               type="button"
               onClick={handleChatButtonClick}
-              aria-label={!user ? 'گفت‌وگوی آنلاین (نیازمند ورود)' : 'گفت‌وگوی آنلاین و پیام‌ها'}
+              aria-label={
+                !user
+                  ? isFa
+                    ? 'گفت‌وگوی آنلاین (نیازمند ورود)'
+                    : 'Live chat (Sign in required)'
+                  : isFa
+                  ? 'گفت‌وگوی آنلاین و پیام‌ها'
+                  : 'Live chat & messages'
+              }
               className={`relative flex h-8 sm:h-9 md:h-10 shrink-0 items-center justify-center rounded-full bg-[#f4f7f4] font-bold text-[#304b3d] transition hover:bg-[#e5ede5] active:scale-95 cursor-pointer ${
                 dockAction
                   ? 'gap-1 px-2 text-[10.5px] min-[400px]:px-2.5 sm:px-3 sm:text-xs'
@@ -272,10 +306,10 @@ export default function GlobalNavigation() {
               }`}
             >
               <MessageSquare size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
-              <span className="inline whitespace-nowrap">چت</span>
+              <span className="inline whitespace-nowrap">{isFa ? 'چت' : 'Chat'}</span>
               {user && chatUnreadBadge > 0 && (
                 <span className="flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[9.5px] sm:text-[10px] font-black text-white tabular-nums">
-                  {chatUnreadBadge.toLocaleString('fa-IR')}
+                  {chatUnreadBadge.toLocaleString(localeStr)}
                 </span>
               )}
             </button>
@@ -298,11 +332,11 @@ export default function GlobalNavigation() {
             >
               <UserRound size={13} className="shrink-0 sm:w-[15px] sm:h-[15px]" />
               <span className="inline whitespace-nowrap">
-                {user ? 'پنل من' : 'ورود'}
+                {user ? (isFa ? 'پنل من' : 'Account') : isFa ? 'ورود' : 'Sign In'}
               </span>
             </button>
 
-            {/* 4. Contextual Product Live Room View Button (Visible on BOTH Mobile & Desktop inside Bottom Dock) */}
+            {/* 4. Contextual Product Live Room View Button */}
             {dockAction && (
               <button
                 type="button"
@@ -321,7 +355,7 @@ export default function GlobalNavigation() {
                 )}
                 {dockAction.id === 'product-live-ar' && !dockAction.loading ? (
                   <>
-                    <span className="min-[410px]:hidden whitespace-nowrap">نمایش زنده</span>
+                    <span className="min-[410px]:hidden whitespace-nowrap">{isFa ? 'نمایش زنده' : 'Live AR'}</span>
                     <span className="hidden min-[410px]:inline whitespace-nowrap">{dockAction.label}</span>
                   </>
                 ) : (
@@ -331,7 +365,7 @@ export default function GlobalNavigation() {
             )}
           </div>
 
-          {/* 5. Far-Left Slot (منتها الیه سمت چپ در RTL): Active Page Indicator -> Transforms into Glowy Add-to-Cart CTA on Product Scroll */}
+          {/* 5. End Slot: Active Page Indicator -> Transforms into Glowy Add-to-Cart CTA on Product Scroll */}
           <div className="flex shrink-0 items-center ms-1 sm:ms-2">
             {stickyCartAction?.active ? (
               <button
@@ -367,7 +401,7 @@ export default function GlobalNavigation() {
         </div>
       </div>
 
-      {/* Animated Viewport Slide-Out Side Menu (outside transformed pill so position:fixed fills viewport) */}
+      {/* Animated Viewport Slide-Out Side Menu */}
       <AnimatePresence>
         {menuOpen && (
           <motion.div
@@ -383,36 +417,41 @@ export default function GlobalNavigation() {
               key="global-nav-drawer"
               role="dialog"
               aria-modal="true"
-              aria-label="منوی دسته‌بندی‌ها و فروشگاه‌ها"
-              initial={{ x: '100%' }}
+              aria-label={isFa ? 'منوی دسته‌بندی‌ها و فروشگاه‌ها' : 'Categories & Stores Menu'}
+              initial={{ x: isFa ? '100%' : '-100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={{ x: isFa ? '100%' : '-100%' }}
               transition={{ type: 'spring', damping: 30, stiffness: 320 }}
               onClick={(e) => e.stopPropagation()}
-              className="fixed inset-y-0 right-0 flex h-[100dvh] w-[min(92vw,420px)] flex-col overflow-hidden bg-[#f7f6f2] text-[#25332d] shadow-2xl border-l border-[#dce4db]"
+              className={`fixed inset-y-0 flex h-[100dvh] w-[min(92vw,420px)] flex-col overflow-hidden bg-[#f7f6f2] text-[#25332d] shadow-2xl ${
+                isFa ? 'right-0 border-l border-[#dce4db]' : 'left-0 border-r border-[#dce4db]'
+              }`}
             >
-              <header className="flex items-center justify-between gap-3 border-b border-[#dce4db] bg-white px-5 py-4 shrink-0">
+              <header className="flex items-center justify-between gap-2 border-b border-[#dce4db] bg-white px-5 py-4 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#edf2eb] border border-[#dce4db] text-[#304b3d]">
                     <Store size={18} />
                   </span>
                   <div className="min-w-0">
                     <h2 className="text-sm font-black text-[#25332d] truncate">
-                      منوی دسته‌بندی‌ها و فروشگاه‌ها
+                      {isFa ? 'منوی دسته‌بندی‌ها و فروشگاه‌ها' : 'Categories & Stores'}
                     </h2>
                     <p className="mt-0.5 truncate text-[11px] font-medium text-[#64756d]">
-                      مسیر فعلی: {routeLabel}
+                      {isFa ? `مسیر فعلی: ${routeLabel}` : `Current: ${routeLabel}`}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMenuOpen(false)}
-                  aria-label="بستن منو"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#dce4db] bg-[#f7f6f2] text-[#304b3d] transition hover:border-[#304b3d] hover:bg-[#edf2eb] cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <LanguageSwitcher compact />
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen(false)}
+                    aria-label={isFa ? 'بستن منو' : 'Close menu'}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#dce4db] bg-[#f7f6f2] text-[#304b3d] transition hover:border-[#304b3d] hover:bg-[#edf2eb] cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </header>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -424,7 +463,7 @@ export default function GlobalNavigation() {
                   if (!user) openAuthModal();
                   else window.dispatchEvent(new Event('npv-open-account'));
                 }}
-                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-[#304b3d] p-4 text-right text-white shadow-sm transition hover:bg-[#243b2f] cursor-pointer"
+                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-[#304b3d] p-4 text-start text-white shadow-sm transition hover:bg-[#243b2f] cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15">
@@ -432,16 +471,24 @@ export default function GlobalNavigation() {
                   </span>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-black">
-                      {user ? user.displayName || user.email : 'ورود یا ثبت‌نام در حساب'}
+                      {user
+                        ? (isFa ? user.displayName : user.displayNameEn || user.displayName) || user.email
+                        : isFa
+                        ? 'ورود یا ثبت‌نام در حساب'
+                        : 'Sign In or Register'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-white/80">
                       {user
-                        ? `نقش: ${getRoleLabel(user.role)} · باز کردن پنل`
-                        : 'ورود برای سبد خرید و پنل اختصاصی'}
+                        ? isFa
+                          ? `نقش: ${getRoleLabel(user.role, true)} · باز کردن پنل`
+                          : `Role: ${getRoleLabel(user.role, false)} · Open Dashboard`
+                        : isFa
+                        ? 'ورود برای سبد خرید و پنل اختصاصی'
+                        : 'Sign in for cart & dashboard'}
                     </p>
                   </div>
                 </div>
-                <ArrowUpLeft size={17} className="shrink-0 opacity-80" />
+                <DirectionArrow size={17} className="shrink-0 opacity-80" />
               </button>
 
               {/* Unified Search */}
@@ -451,14 +498,18 @@ export default function GlobalNavigation() {
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="جست‌وجوی نام محصول، دسته‌بندی یا فروشگاه..."
+                    placeholder={
+                      isFa
+                        ? 'جست‌وجوی نام محصول، دسته‌بندی یا فروشگاه...'
+                        : 'Search product, category or store...'
+                    }
                     className="h-11 min-w-0 flex-1 bg-transparent text-xs font-medium outline-none"
                   />
                   {query && (
                     <button
                       type="button"
                       onClick={() => setQuery('')}
-                      aria-label="پاک کردن جست‌وجو"
+                      aria-label={isFa ? 'پاک کردن جست‌وجو' : 'Clear search'}
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#78877e] hover:bg-[#eef2ec] hover:text-[#25332d] cursor-pointer"
                     >
                       <X size={15} />
@@ -468,7 +519,9 @@ export default function GlobalNavigation() {
 
                 {normalizedQuery && matchingProducts.length > 0 && (
                   <div className="space-y-1.5 rounded-2xl border border-[#dce4db] bg-white p-2.5">
-                    <p className="px-1 text-[11px] font-bold text-[#78877e]">محصولات مرتبط</p>
+                    <p className="px-1 text-[11px] font-bold text-[#78877e]">
+                      {isFa ? 'محصولات مرتبط' : 'Matching Products'}
+                    </p>
                     {matchingProducts.map((prod) => {
                       const target = productPath(prod, allUserProfiles, allProducts);
                       return (
@@ -491,16 +544,16 @@ export default function GlobalNavigation() {
                           )}
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-bold text-[#25332d]">
-                              {prod.titleFa || prod.titleEn}
+                              {isFa ? prod.titleFa || prod.titleEn : prod.titleEn || prod.titleFa}
                             </p>
-                            <p className="truncate text-[10px] text-[#78877e]">
-                              {prod.sellerName || 'dotVisionX Prime'}
+                            <p className="truncate text-[10px] text-[#78877e] tabular-nums">
+                              {(isFa ? prod.sellerName : prod.sellerNameEn || prod.sellerName) || 'dotVisionX Prime'}
                               {prod.price != null
-                                ? ` · ${prod.price.toLocaleString('fa-IR')} تومان`
+                                ? ` · ${prod.price.toLocaleString(localeStr)} ${isFa ? 'تومان' : 'Toman'}`
                                 : ''}
                             </p>
                           </div>
-                          <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+                          <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
                         </a>
                       );
                     })}
@@ -511,7 +564,7 @@ export default function GlobalNavigation() {
               {/* Segmented Switcher: Categories vs Stores */}
               <div
                 role="tablist"
-                aria-label="جابجایی سریع بین دسته‌بندی‌ها و فروشگاه‌ها"
+                aria-label={isFa ? 'جابجایی سریع بین دسته‌بندی‌ها و فروشگاه‌ها' : 'Switch between categories and stores'}
                 className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#dce4db] bg-[#eef2ec] p-1"
               >
                 <button
@@ -526,7 +579,7 @@ export default function GlobalNavigation() {
                   }`}
                 >
                   <Grid2X2 size={14} />
-                  <span>دسته‌بندی‌ها</span>
+                  <span>{isFa ? 'دسته‌بندی‌ها' : 'Categories'}</span>
                 </button>
                 <button
                   type="button"
@@ -541,16 +594,19 @@ export default function GlobalNavigation() {
                 >
                   <Store size={14} />
                   <span className="tabular-nums">
-                    فروشگاه‌ها ({matchingSellers.length.toLocaleString('fa-IR')})
+                    {isFa
+                      ? `فروشگاه‌ها (${matchingSellers.length.toLocaleString('fa-IR')})`
+                      : `Stores (${matchingSellers.length.toLocaleString('en-US')})`}
                   </span>
                 </button>
               </div>
 
               {menuTab === 'categories' ? (
                 <div className="space-y-4">
-                  {/* Product Categories (Home "خانه" is pinned as the very top button above categories) */}
                   <div className="space-y-2">
-                    <p className="text-[11px] font-black text-[#6d7f74]">دسته‌بندی محصولات</p>
+                    <p className="text-[11px] font-black text-[#6d7f74]">
+                      {isFa ? 'دسته‌بندی محصولات' : 'Product Categories'}
+                    </p>
                     <div className="grid grid-cols-1 gap-2 text-xs font-bold">
                       <a
                         href="/"
@@ -566,13 +622,13 @@ export default function GlobalNavigation() {
                             <Home size={15} />
                           </span>
                           <div className="min-w-0">
-                            <span className="block font-black truncate">خانه</span>
+                            <span className="block font-black truncate">{isFa ? 'خانه' : 'Home'}</span>
                             <span className="mt-0.5 block text-[10px] font-normal text-[#64756d] truncate">
-                              بازگشت به صفحه اصلی dotVisionX
+                              {isFa ? 'بازگشت به صفحه اصلی dotVisionX' : 'Back to dotVisionX Portal'}
                             </span>
                           </div>
                         </div>
-                        <ArrowUpLeft size={15} className="shrink-0 text-[#304b3d]" />
+                        <DirectionArrow size={15} className="shrink-0 text-[#304b3d]" />
                       </a>
                       {activeCategories.map((cat) => {
                         const catPath = `/dotkala/dotvisionx/${cat.slug}`;
@@ -589,12 +645,16 @@ export default function GlobalNavigation() {
                             }`}
                           >
                             <div className="min-w-0">
-                              <span className="block font-black truncate">{cat.nameFa}</span>
+                              <span className="block font-black truncate">
+                                {isFa ? cat.nameFa : cat.nameEn || cat.nameFa}
+                              </span>
                               <span className="mt-0.5 block text-[10px] font-normal text-[#78877e] truncate">
-                                {cat.descriptionFa || cat.nameEn}
+                                {isFa
+                                  ? cat.descriptionFa || cat.nameEn
+                                  : cat.descriptionEn || cat.nameEn}
                               </span>
                             </div>
-                            <ArrowUpLeft size={15} className="shrink-0 text-[#78877e]" />
+                            <DirectionArrow size={15} className="shrink-0 text-[#78877e]" />
                           </a>
                         );
                       })}
@@ -603,7 +663,9 @@ export default function GlobalNavigation() {
 
                   {/* Main Pages */}
                   <div className="space-y-2">
-                    <p className="text-[11px] font-black text-[#6d7f74]">بخش‌های اصلی سایت</p>
+                    <p className="text-[11px] font-black text-[#6d7f74]">
+                      {isFa ? 'بخش‌های اصلی سایت' : 'Main Sections'}
+                    </p>
                     <nav className="grid grid-cols-2 gap-2 text-xs font-bold">
                       {MAIN_LINKS.map((item) => {
                         const Icon = item.icon;
@@ -624,7 +686,7 @@ export default function GlobalNavigation() {
                             }`}
                           >
                             <Icon size={15} className="shrink-0 text-[#304b3d]" />
-                            <span className="truncate">{item.label}</span>
+                            <span className="truncate">{isFa ? item.labelFa : item.labelEn}</span>
                           </a>
                         );
                       })}
@@ -633,7 +695,9 @@ export default function GlobalNavigation() {
 
                   {/* Smart Experiences */}
                   <div className="space-y-2">
-                    <p className="text-[11px] font-black text-[#6d7f74]">ابزارهای پرو و شبیه‌سازی</p>
+                    <p className="text-[11px] font-black text-[#6d7f74]">
+                      {isFa ? 'ابزارهای پرو و شبیه‌سازی' : '3D & Room Visualization'}
+                    </p>
                     <div className="grid gap-1.5 text-xs font-bold">
                       {EXPERIENCE_LINKS.map((exp) => {
                         const Icon = exp.icon;
@@ -651,9 +715,9 @@ export default function GlobalNavigation() {
                           >
                             <span className="flex items-center gap-2">
                               <Icon size={15} className="text-[#6e8b76]" />
-                              {exp.label}
+                              {isFa ? exp.labelFa : exp.labelEn}
                             </span>
-                            <ArrowUpLeft size={14} className="text-[#78877e]" />
+                            <DirectionArrow size={14} className="text-[#78877e]" />
                           </a>
                         );
                       })}
@@ -662,7 +726,9 @@ export default function GlobalNavigation() {
 
                   {/* Website Info Pages */}
                   <div className="space-y-2">
-                    <p className="text-[11px] font-black text-[#6d7f74]">آشنایی و پشتیبانی</p>
+                    <p className="text-[11px] font-black text-[#6d7f74]">
+                      {isFa ? 'آشنایی و پشتیبانی' : 'About & Support'}
+                    </p>
                     <nav className="grid grid-cols-3 gap-2 text-xs font-bold">
                       {INFO_LINKS.map((item) => {
                         const Icon = item.icon;
@@ -682,7 +748,7 @@ export default function GlobalNavigation() {
                             }`}
                           >
                             <Icon size={14} className="shrink-0 text-[#304b3d]" />
-                            <span className="truncate">{item.label}</span>
+                            <span className="truncate">{isFa ? item.labelFa : item.labelEn}</span>
                           </a>
                         );
                       })}
@@ -692,14 +758,16 @@ export default function GlobalNavigation() {
               ) : (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-black text-[#6d7f74]">لیست فروشگاه‌ها و غرفه‌های همکار</span>
+                    <span className="font-black text-[#6d7f74]">
+                      {isFa ? 'لیست فروشگاه‌ها و غرفه‌های همکار' : 'Partner Boutiques & Showrooms'}
+                    </span>
                     <span className="font-bold text-[#78877e] tabular-nums">
-                      {matchingSellers.length.toLocaleString('fa-IR')} غرفه
+                      {matchingSellers.length.toLocaleString(localeStr)} {isFa ? 'غرفه' : 'stores'}
                     </span>
                   </div>
                   {matchingSellers.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-[#dce4db] bg-white p-4 text-center text-xs text-[#78877e]">
-                      فروشگاهی با این نام یافت نشد.
+                      {isFa ? 'فروشگاهی با این نام یافت نشد.' : 'No matching stores found.'}
                     </p>
                   ) : (
                     <div className="grid gap-1.5">
@@ -730,15 +798,16 @@ export default function GlobalNavigation() {
                               )}
                               <div className="min-w-0">
                                 <span className="block truncate font-black text-[#25332d]">
-                                  {seller.displayName}
+                                  {isFa ? seller.displayName : seller.displayNameEn || seller.displayName}
                                 </span>
                                 <span className="block truncate text-[10px] font-normal text-[#78877e] tabular-nums">
-                                  {activeCount.toLocaleString('fa-IR')} محصول فعال
+                                  {activeCount.toLocaleString(localeStr)}{' '}
+                                  {isFa ? 'محصول فعال' : 'active products'}
                                   {seller.companySlogan ? ` · ${seller.companySlogan}` : ''}
                                 </span>
                               </div>
                             </div>
-                            <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+                            <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
                           </a>
                         );
                       })}

@@ -1240,7 +1240,7 @@ export default function CartPage({
                             key={product.id}
                             type="button"
                             onClick={() => toggleAtelierItem(product.id)}
-                            className={`flex items-center gap-3 rounded-xl border p-2.5 text-right transition cursor-pointer ${
+                            className={`flex items-center gap-3 rounded-xl border p-2.5 text-start transition cursor-pointer ${
                               checked
                                 ? 'border-[#304b3d] bg-white shadow-xs'
                                 : 'border-[#e4eae2] bg-white/70 opacity-75 hover:opacity-100'
@@ -1297,8 +1297,9 @@ export default function CartPage({
 
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-black text-[#6d542d] tabular-nums">
-                        {selectedDecorIds.length.toLocaleString(isFa ? 'fa-IR' : 'en-US')} از{' '}
-                        {(5).toLocaleString(isFa ? 'fa-IR' : 'en-US')} فرش انتخاب‌شده
+                        {isFa
+                          ? `${selectedDecorIds.length.toLocaleString('fa-IR')} از ${(5).toLocaleString('fa-IR')} فرش انتخاب‌شده`
+                          : `${selectedDecorIds.length} of 5 rugs selected`}
                       </span>
                       <button
                         type="button"
@@ -1318,7 +1319,7 @@ export default function CartPage({
                           key={rug.id}
                           type="button"
                           onClick={() => toggleDecorRug(rug.id)}
-                          className={`flex items-center gap-3 rounded-xl border p-2.5 text-right transition cursor-pointer ${
+                          className={`flex items-center gap-3 rounded-xl border p-2.5 text-start transition cursor-pointer ${
                             checked
                               ? 'border-[#8a6f42] bg-white shadow-xs'
                               : 'border-[#ece4d4] bg-white/70 opacity-75 hover:opacity-100'
@@ -1459,7 +1460,7 @@ export default function CartPage({
                               <button
                                 type="button"
                                 onClick={() => onOpenProduct(product)}
-                                className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#eff3ee] text-right cursor-pointer"
+                                className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#eff3ee] text-start cursor-pointer"
                                 title={isFa ? 'مشاهده مشخصات کامل محصول' : 'View details'}
                               >
                                 {!itemRules.priceInquiryOnly && disc.hasDiscount && (
@@ -1486,7 +1487,7 @@ export default function CartPage({
                                   <button
                                     type="button"
                                     onClick={() => onOpenProduct(product)}
-                                    className="text-right text-sm sm:text-base font-black hover:text-[#304b3d] transition cursor-pointer"
+                                    className="text-start text-sm sm:text-base font-black hover:text-[#304b3d] transition cursor-pointer"
                                   >
                                     {isFa ? product.titleFa : product.titleEn || product.titleFa}
                                   </button>
@@ -1782,14 +1783,14 @@ export default function CartPage({
                           setWantsFinalSelection('atelier');
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#d7e4d5] bg-[#f0f6ee] p-3 text-right text-xs font-bold text-[#2a4537] transition hover:bg-[#e4ede1] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#d7e4d5] bg-[#f0f6ee] p-3 text-start text-xs font-bold text-[#2a4537] transition hover:bg-[#e4ede1] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <Layers3 size={16} className="text-[#3d5e4d]" />
                           <span>{isFa ? 'انتخاب تا ۵ مدل برای مقایسه نهایی' : 'Pick up to 5 for Atelier'}</span>
                         </span>
                         <span className="text-[10px] font-black text-[#304b3d] tabular-nums">
-                          {selectedAtelierIds.length.toLocaleString(isFa ? 'fa-IR' : 'en-US')}/۵
+                          {isFa ? `${selectedAtelierIds.length.toLocaleString('fa-IR')}/۵` : `${selectedAtelierIds.length}/5`}
                         </span>
                       </button>
                     )}
@@ -1801,14 +1802,14 @@ export default function CartPage({
                           setWantsFinalSelection('decor');
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e5dcc9] bg-[#fcfaf5] p-3 text-right text-xs font-bold text-[#6d542d] transition hover:bg-[#f4eee0] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e5dcc9] bg-[#fcfaf5] p-3 text-start text-xs font-bold text-[#6d542d] transition hover:bg-[#f4eee0] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <Images size={16} className="text-[#8a6f42]" />
                           <span>{isFa ? 'تست مجدد فرش‌ها در دکور آماده' : 'Test Rugs in Premade Decor'}</span>
                         </span>
                         <span className="text-[10px] font-black text-[#8a6f42] tabular-nums">
-                          {selectedDecorIds.length.toLocaleString(isFa ? 'fa-IR' : 'en-US')}/۵
+                          {isFa ? `${selectedDecorIds.length.toLocaleString('fa-IR')}/۵` : `${selectedDecorIds.length}/5`}
                         </span>
                       </button>
                     )}

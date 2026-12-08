@@ -15,6 +15,7 @@ import { isProductPubliclyVisible } from './utils/productVisibility';
 import { trackPageVisit, TrackedPageType } from './utils/visitorTracker';
 import { Code } from 'lucide-react';
 import ErrorBoundary from './components/common/ErrorBoundary';
+import { useLanguage } from './contexts/LanguageContext';
 
 const AuthPortal = lazy(() => import('./components/AuthPortal'));
 const IframeEmbedModal = lazy(() => import('./components/IframeEmbedModal'));
@@ -91,7 +92,7 @@ export default function App() {
   const [customWidth, setCustomWidth] = useState<number>(150);
   const [customHeight, setCustomHeight] = useState<number>(220);
   const [selectedExpoId, setSelectedExpoId] = useState<string>('');
-  const [language, setLanguage] = useState<Language>('fa');
+  const { language, setLanguage, isFa, dir } = useLanguage();
   const [theme, setTheme] = useState<'light' | 'dark'>('light'); // Day/Light mode default
   const [finalTestStep, setFinalTestStep] = useState<'gallery' | 'sim'>('gallery');
   const [preselectedRugs, setPreselectedRugs] = useState<any[]>([]);
@@ -990,8 +991,8 @@ export default function App() {
   };
 
   const accountPanel = showAccount && user && (
-    <ErrorBoundary section="DashboardPanels" fallbackTitle="خطا در نمایش پنل کاربری" onReset={() => setShowAccount(false)}>
-      <Suspense fallback={<div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950 text-white">در حال آماده‌سازی پنل...</div>}>
+    <ErrorBoundary section="DashboardPanels" fallbackTitle="خطا در نمایش پنل کاربری" fallbackTitleEn="Failed to load account panel" onReset={() => setShowAccount(false)}>
+      <Suspense fallback={<div dir={dir} className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950 text-white">{isFa ? 'در حال آماده‌سازی پنل...' : 'Preparing panel...'}</div>}>
         <DashboardPanels
           accountMode
           language={language}
@@ -1021,7 +1022,7 @@ export default function App() {
   if (notFoundReason) {
     return (
       <>
-        <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال بارگذاری...</div>}>
+        <Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال بارگذاری...' : 'Loading...'}</div>}>
           <NotFoundPage language={language} reason={notFoundReason} onNavigate={navigateToPath} />
         </Suspense>
         {isAuthModalOpen && <Suspense fallback={null}><AuthPortal onClose={closeAuthModal} language={language} noticeMessage={authModalNotice} /></Suspense>}
@@ -1034,7 +1035,7 @@ export default function App() {
   if (staticPage) {
     return (
       <>
-        <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال بارگذاری...</div>}>
+        <Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال بارگذاری...' : 'Loading...'}</div>}>
           {staticPage === 'about' ? (
             <AboutPage language={language} onNavigate={navigateToPath} onOpenCart={openCartPage} />
           ) : staticPage === 'contact' ? (
@@ -1053,7 +1054,7 @@ export default function App() {
   }
 
   if (bestCategory !== null) {
-    return <><Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال بارگذاری...</div>}><BestProducts products={publicProducts} selectedCategory={bestCategory || null} onSelectCategory={category => { window.history.pushState({ npvNavigation: true }, '', `/dotkala/best-products/${category}`); setBestCategory(category); }} onProduct={openProductDetails} onOpenCart={openCartPage} onBack={() => { const path = bestCategory ? '/dotkala/best-products' : '/dotkala'; window.history.replaceState({ npvNavigation: true }, '', path); setBestCategory(bestCategory ? '' : null); if (!bestCategory) setShowStore(true); }} /></Suspense>
+    return <><Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال بارگذاری...' : 'Loading...'}</div>}><BestProducts language={language} products={publicProducts} selectedCategory={bestCategory || null} onSelectCategory={category => { window.history.pushState({ npvNavigation: true }, '', `/dotkala/best-products/${category}`); setBestCategory(category); }} onProduct={openProductDetails} onOpenCart={openCartPage} onBack={() => { const path = bestCategory ? '/dotkala/best-products' : '/dotkala'; window.history.replaceState({ npvNavigation: true }, '', path); setBestCategory(bestCategory ? '' : null); if (!bestCategory) setShowStore(true); }} /></Suspense>
       {activeModalProduct && <Suspense fallback={null}><ProductDetailsPage isOpen={!!activeModalProduct} onClose={closeProductDetails} product={activeModalProduct} onSelectProduct={setActiveModalProduct} language={language} theme={theme} onLaunchAR={value => { setBestCategory(null); handleLaunchAR(value); }} onLaunchDecor={(product, more) => { setBestCategory(null); handleLaunchDecor(product, more); }} onLaunchAtelier={(product, more) => { setBestCategory(null); handleLaunchAtelier(product, more); }} onLaunch3DSim={value => { setBestCategory(null); handleLaunch3DSim(value); }} onViewSellerBoutique={value => { setBestCategory(null); handleViewSellerBoutique(value); }} onOpenCart={() => { setBestCategory(null); openCartPage(); }} /></Suspense>}
       {isAuthModalOpen && <Suspense fallback={null}><AuthPortal onClose={closeAuthModal} language={language} noticeMessage={authModalNotice} /></Suspense>}{accountPanel}<Suspense fallback={null}><FloatingChatWidget language={language} /></Suspense></>;
   }
@@ -1071,8 +1072,8 @@ export default function App() {
     return (
       <div className={`min-h-screen ${bgClass} ${theme === 'dark' ? 'dark' : ''}`}>
         <SEO category="cart" language={language} noIndex={true} />
-        <ErrorBoundary section="CartPage" fallbackTitle="خطا در نمایش سبد خرید">
-          <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال آماده‌سازی سبد انتخاب...</div>}>
+        <ErrorBoundary section="CartPage" fallbackTitle="خطا در نمایش سبد خرید" fallbackTitleEn="Failed to load cart">
+          <Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال آماده‌سازی سبد انتخاب...' : 'Preparing your cart...'}</div>}>
             <CartPage
               language={language}
               onBack={leaveCartToStore}
@@ -1120,7 +1121,7 @@ export default function App() {
 
   if (showStore) {
     return <>
-      <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">در حال بارگذاری فروشگاه...</div>}>
+      <Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال بارگذاری فروشگاه...' : 'Loading storefront...'}</div>}>
         <DecorGateway
           onNavigate={navigateToPath}
           onOpenBestProducts={() => { window.history.pushState({ npvNavigation: true }, '', '/dotkala/best-products'); setShowStore(false); setBestCategory(''); }}
@@ -1179,12 +1180,12 @@ export default function App() {
 
   if (storeId) {
     const storefront = allUserProfiles.find(profile => profile.uid === storeId && profile.role === 'seller' && !profile.isSuspended);
-    return <><Suspense fallback={<div role="status">در حال آماده‌سازی فروشگاه...</div>}>
+    return <><Suspense fallback={<div role="status" dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] text-sm text-[#78877e]">{isFa ? 'در حال آماده‌سازی فروشگاه...' : 'Loading storefront...'}</div>}>
       {loading ? (
-        <main dir="rtl" className="flex min-h-screen items-center justify-center bg-[#f7f6f2] p-8 text-[#25332d]">
+        <main dir={dir} className="flex min-h-screen items-center justify-center bg-[#f7f6f2] p-8 text-[#25332d]">
           <div className="flex items-center gap-3 text-sm text-[#78877e]">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#304b3d] border-t-transparent" />
-            <span>در حال آماده‌سازی اطلاعات فروشگاه...</span>
+            <span>{isFa ? 'در حال آماده‌سازی اطلاعات فروشگاه...' : 'Loading storefront details...'}</span>
           </div>
         </main>
       ) : storefront ? (

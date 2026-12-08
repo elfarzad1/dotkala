@@ -126,9 +126,13 @@ export type HeroSlideTargetType = 'category' | 'studio' | 'premade-decor' | 'url
 export interface HeroSlide {
   id: string;
   label?: string;
+  labelEn?: string;
   title: string;
+  titleEn?: string;
   description?: string;
+  descriptionEn?: string;
   actionLabel: string;
+  actionLabelEn?: string;
   actionEnabled?: boolean;
   targetType: HeroSlideTargetType;
   targetValue: string;

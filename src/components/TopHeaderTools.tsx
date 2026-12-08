@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpLeft,
+  ArrowUpRight,
   BookOpen,
   Clock,
   Grid2X2,
@@ -11,6 +12,8 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import LanguageSwitcher from './common/LanguageSwitcher';
+import { useLanguage } from '../contexts/LanguageContext';
 import { useAuthModal, useAuthSession, useCatalog, useEngagement } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { productPath, storePath } from '../utils/productPath';
@@ -37,13 +40,15 @@ interface TopHeaderToolsProps {
 }
 
 export default function TopHeaderTools({
-  language = 'fa',
+  language: propLanguage,
   variant = 'light',
   onOpenCart,
   showCart = true,
   onAfterNavigate,
   className = '',
 }: TopHeaderToolsProps) {
+  const { language: ctxLanguage } = useLanguage();
+  const language = propLanguage ?? ctxLanguage;
   const { allProducts, allUserProfiles, activeCategories, suspendedSellerIdsSet } = useCatalog();
   const { magazineArticles } = useEngagement();
   const { user } = useAuthSession();
@@ -61,6 +66,7 @@ export default function TopHeaderTools({
 
   const isFa = language !== 'en';
   const isLight = variant !== 'dark';
+  const DirectionArrow = isFa ? ArrowUpLeft : ArrowUpRight;
 
   const count = useMemo(
     () => lines.reduce((total, line) => total + line.quantity, 0),
@@ -278,12 +284,14 @@ export default function TopHeaderTools({
           <p className="truncate text-xs font-bold text-[#25332d]">
             {isFa ? prod.titleFa : prod.titleEn || prod.titleFa}
           </p>
-          <p className="truncate text-[10px] text-[#78877e]">
-            {prod.sellerName || 'dotVisionX'}
-            {prod.price != null ? ` · ${prod.price.toLocaleString('fa-IR')} تومان` : ''}
+          <p className="truncate text-[10px] text-[#78877e] tabular-nums">
+            {(isFa ? prod.sellerName : prod.sellerNameEn || prod.sellerName) || 'dotVisionX'}
+            {prod.price != null
+              ? ` · ${Number(prod.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} ${isFa ? 'تومان' : 'Toman'}`
+              : ''}
           </p>
         </div>
-        <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+        <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
       </a>
     );
   };
@@ -321,7 +329,7 @@ export default function TopHeaderTools({
                     <Grid2X2 size={14} className="shrink-0 text-[#304b3d]" />
                     <span className="truncate">{isFa ? cat.nameFa : cat.nameEn}</span>
                   </span>
-                  <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+                  <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
                 </a>
               );
             })}
@@ -358,7 +366,7 @@ export default function TopHeaderTools({
                       {isFa ? seller.displayName : seller.displayNameEn || seller.displayName}
                     </span>
                   </span>
-                  <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+                  <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
                 </a>
               );
             })}
@@ -388,7 +396,7 @@ export default function TopHeaderTools({
                     </span>
                   </span>
                 </span>
-                <ArrowUpLeft size={14} className="shrink-0 text-[#78877e]" />
+                <DirectionArrow size={14} className="shrink-0 text-[#78877e]" />
               </a>
             ))}
           </div>
@@ -477,6 +485,8 @@ export default function TopHeaderTools({
         )}
       </form>
 
+      <LanguageSwitcher variant={variant} compact />
+
       {/* Top Header Shopping Cart Button */}
       {showCart && (
         <button
@@ -505,7 +515,7 @@ export default function TopHeaderTools({
           <span className="hidden sm:inline whitespace-nowrap">{isFa ? 'سبد خرید' : 'Cart'}</span>
           {user && count > 0 && (
             <span className="flex h-4.5 min-w-4.5 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-[#8a6f42] px-1 sm:px-1.5 text-[10px] font-black text-white tabular-nums">
-              {count.toLocaleString('fa-IR')}
+              {count.toLocaleString(isFa ? 'fa-IR' : 'en-US')}
             </span>
           )}
         </button>

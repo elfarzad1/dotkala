@@ -432,7 +432,7 @@ export default function CategorySelection({
 
       {/* LUXURY FLOATING GLASS HEADER */}
       <header 
-        dir="rtl"
+        dir={isFa ? 'rtl' : 'ltr'}
         className={`px-2.5 sm:px-6 py-2 sm:py-4 flex items-center justify-between border-b sticky top-0 z-50 backdrop-blur-xl gap-1.5 sm:gap-4 ${getScrollHeaderClass(isHeaderVisible || isMobileMenuOpen)} ${
           isLight 
             ? 'border-slate-200/50 bg-[#fbfcff]/85 shadow-[0_4px_30px_rgba(0,0,0,0.01)]' 
@@ -506,19 +506,6 @@ export default function CategorySelection({
             <span className="whitespace-nowrap max-w-[120px] truncate">
               {user ? (user.displayName || 'پروفایل') : (isFa ? 'ورود' : 'Login')}
             </span>
-          </button>
-
-          {/* Language selection toggle */}
-          <button
-            onClick={handleLangToggle}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black transition-all cursor-pointer active:scale-95 border shrink-0 ${
-              isLight 
-                ? 'bg-white border-slate-200/50 text-slate-700 hover:bg-slate-50 shadow-sm' 
-                : 'bg-white/5 border-white/5 text-gray-300 hover:bg-white/10'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5 text-amber-500 dark:text-white shrink-0" />
-            <span className="font-bold text-[9.5px]">{isFa ? 'EN' : 'FA'}</span>
           </button>
 
           {/* Day / Night Theme Toggle */}
@@ -896,7 +883,7 @@ export default function CategorySelection({
                       </div>
 
                       {/* Product Details */}
-                      <div className="mt-2.5 space-y-1 text-right flex-1 flex flex-col justify-between">
+                      <div className="mt-2.5 space-y-1 text-start flex-1 flex flex-col justify-between">
                         <div>
                           <div className="flex items-center justify-between text-[9px] font-bold text-gray-400">
                             <span className="text-[#6f8d76] truncate max-w-[110px]">{item.sellerName || 'dotVisionX Prime'}</span>
