@@ -1,3 +1,5 @@
+import { INPUT_LIMITS, hasDisruptivePattern, sanitizeTypedInput } from './inputSanitizer';
+
 export function normalizePersianDigits(input: unknown): string {
   if (typeof input !== 'string') return '';
   return input
@@ -126,10 +128,17 @@ export interface AddressValidationOutcome {
 export function validateFullAddressInput(
   input: AddressValidationInput
 ): AddressValidationOutcome {
-  const label = typeof input.label === 'string' && input.label.trim() ? input.label.trim().slice(0, 60) : 'خانه';
-  const recipientName = typeof input.recipientName === 'string' ? input.recipientName.trim() : '';
-  if (recipientName.length < 2 || recipientName.length > 120) {
-    return { valid: false, error: 'نام و نام خانوادگی تحویل‌گیرنده باید حداقل ۲ کاراکتر باشد.' };
+  const rawLabel = typeof input.label === 'string' ? sanitizeTypedInput(input.label, INPUT_LIMITS.shortLabel).trim() : '';
+  const label = rawLabel || 'خانه';
+  if (hasDisruptivePattern(label)) {
+    return { valid: false, error: 'عنوان آدرس شامل کاراکترهای غیرمجاز است.' };
+  }
+
+  const recipientName = typeof input.recipientName === 'string'
+    ? sanitizeTypedInput(input.recipientName, INPUT_LIMITS.name).trim()
+    : '';
+  if (recipientName.length < 2 || recipientName.length > INPUT_LIMITS.name || hasDisruptivePattern(recipientName)) {
+    return { valid: false, error: 'نام و نام خانوادگی تحویل‌گیرنده باید معتبر و حداقل ۲ کاراکتر باشد.' };
   }
 
   const phoneCheck = validateIranMobile(input.recipientPhone);
@@ -137,15 +146,24 @@ export function validateFullAddressInput(
     return { valid: false, error: phoneCheck.error || 'شماره موبایل معتبر نیست.' };
   }
 
-  const province = typeof input.province === 'string' ? input.province.trim() : '';
-  const city = typeof input.city === 'string' ? input.city.trim() : '';
-  if (province.length < 2 || province.length > 80 || city.length < 2 || city.length > 80) {
+  const province = typeof input.province === 'string' ? sanitizeTypedInput(input.province, INPUT_LIMITS.city).trim() : '';
+  const city = typeof input.city === 'string' ? sanitizeTypedInput(input.city, INPUT_LIMITS.city).trim() : '';
+  if (
+    province.length < 2 ||
+    province.length > INPUT_LIMITS.city ||
+    city.length < 2 ||
+    city.length > INPUT_LIMITS.city ||
+    hasDisruptivePattern(province) ||
+    hasDisruptivePattern(city)
+  ) {
     return { valid: false, error: 'لطفاً استان و شهر معتبر را وارد کنید.' };
   }
 
-  const address = typeof input.address === 'string' ? input.address.trim() : '';
-  if (address.length < 12 || address.length > 1000) {
-    return { valid: false, error: 'آدرس دقیق پستی باید حداقل ۱۲ کاراکتر (شامل خیابان، پلاک یا واحد) باشد.' };
+  const address = typeof input.address === 'string'
+    ? sanitizeTypedInput(input.address, INPUT_LIMITS.address, { multiline: true }).trim()
+    : '';
+  if (address.length < 12 || address.length > INPUT_LIMITS.address || hasDisruptivePattern(address)) {
+    return { valid: false, error: 'آدرس دقیق پستی باید معتبر و حداقل ۱۲ کاراکتر (شامل خیابان، پلاک یا واحد) باشد.' };
   }
 
   const postalCheck = validateIranPostalCode(input.postalCode);

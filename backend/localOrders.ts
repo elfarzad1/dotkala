@@ -18,6 +18,7 @@ import { validateFullAddressInput, validateReceiptNumber } from '../src/utils/ad
 import { resolveEffectiveDiscount } from '../src/utils/discount';
 import { resolveProductOrderingRules } from '../src/utils/productCategories';
 import { calculateCouponDiscount, normalizeCouponCode } from '../src/utils/coupon';
+import { INPUT_LIMITS, sanitizePlainText } from './inputValidation';
 
 const ORDER_STATUS_FA: Record<string, string> = {
   pending_payment: 'در انتظار تایید پرداخت',
@@ -316,12 +317,11 @@ export function localOrdersRouter(pool: Pool) {
   // Admin: verify or reject card-to-card payment receipt
   router.patch('/:id/payment-status', async (req, res) => {
     const { decision, adminNote = '' } = req.body || {};
-    if (
-      (decision !== 'verified' && decision !== 'rejected') ||
-      (adminNote != null && (typeof adminNote !== 'string' || adminNote.length > 1000))
-    ) {
-      return sendErrorResponse(res, 400, 'نتیجه بررسی پرداخت یا یادداشت ادمین معتبر نیست.');
+    const noteRes = sanitizePlainText(adminNote ?? '', INPUT_LIMITS.message, { multiline: true });
+    if ((decision !== 'verified' && decision !== 'rejected') || !noteRes.ok) {
+      return sendErrorResponse(res, 400, noteRes.reason || 'نتیجه بررسی پرداخت یا یادداشت ادمین معتبر نیست.');
     }
+    const cleanAdminNote = noteRes.value;
 
     const client = await pool.connect().catch((err) => {
       logError({ category: 'order', action: 'DB_CONNECT_FAILED', message: 'Pool connect failed in payment review', statusCode: 503 }, err, req);
@@ -353,7 +353,7 @@ export function localOrdersRouter(pool: Pool) {
       }
 
       const now = Date.now();
-      const noteValue = typeof adminNote === 'string' && adminNote.trim() ? adminNote.trim() : null;
+      const noteValue = cleanAdminNote || null;
       const nextStatus =
         decision === 'verified'
           ? (order.status === 'pending_payment' ? 'submitted' : order.status)
@@ -402,14 +402,11 @@ export function localOrdersRouter(pool: Pool) {
   // Buyer: submit cancel or return request on own order
   router.post('/:id/return-request', async (req, res) => {
     const { type, reason } = req.body || {};
-    if (
-      (type !== 'cancel' && type !== 'return') ||
-      typeof reason !== 'string' ||
-      reason.trim().length < 4 ||
-      reason.length > 1500
-    ) {
-      return res.status(400).json({ error: 'نوع درخواست یا دلیل آن معتبر نیست (حداقل ۴ کاراکتر).' });
+    const reasonRes = sanitizePlainText(reason ?? '', INPUT_LIMITS.message, { multiline: true });
+    if ((type !== 'cancel' && type !== 'return') || !reasonRes.ok || reasonRes.value.length < 4) {
+      return res.status(400).json({ error: reasonRes.reason || 'نوع درخواست یا دلیل آن معتبر نیست (حداقل ۴ کاراکتر).' });
     }
+    const cleanReason = reasonRes.value;
 
     try {
       const actor = await resolveLocalSession(pool, localSessionToken(req));
@@ -447,7 +444,7 @@ export function localOrdersRouter(pool: Pool) {
              return_admin_note = NULL
          WHERE id = $4 AND user_id = $5
          RETURNING id, return_request_status, return_request_type, return_reason, return_admin_note, return_requested_at, return_resolved_at`,
-        [type, reason.trim(), now, req.params.id, actor.uid]
+        [type, cleanReason, now, req.params.id, actor.uid]
       );
       return res.json({ order: updated.rows[0] });
     } catch (err) {
@@ -459,12 +456,11 @@ export function localOrdersRouter(pool: Pool) {
   // Admin: approve or reject buyer's return/cancellation request
   router.patch('/:id/return-request', async (req, res) => {
     const { decision, adminNote = '' } = req.body || {};
-    if (
-      (decision !== 'approved' && decision !== 'rejected') ||
-      (adminNote != null && (typeof adminNote !== 'string' || adminNote.length > 1500))
-    ) {
-      return res.status(400).json({ error: 'نتیجه بررسی یا یادداشت معتبر نیست.' });
+    const noteRes = sanitizePlainText(adminNote ?? '', INPUT_LIMITS.message, { multiline: true });
+    if ((decision !== 'approved' && decision !== 'rejected') || !noteRes.ok) {
+      return res.status(400).json({ error: noteRes.reason || 'نتیجه بررسی یا یادداشت معتبر نیست.' });
     }
+    const cleanAdminNote = noteRes.value;
 
     const client = await pool.connect().catch((err) => {
       logError({ category: 'order', action: 'DB_CONNECT_FAILED', message: 'Pool connect failed in return review', statusCode: 503 }, err, req);
@@ -511,7 +507,7 @@ export function localOrdersRouter(pool: Pool) {
          RETURNING id, status, return_request_status, return_request_type, return_reason, return_admin_note, return_requested_at, return_resolved_at`,
         [
           decision,
-          typeof adminNote === 'string' && adminNote.trim() ? adminNote.trim() : null,
+          cleanAdminNote || null,
           now,
           nextOrderStatus,
           req.params.id,

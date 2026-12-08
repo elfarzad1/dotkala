@@ -1,7 +1,8 @@
 import React from 'react';
 import { ArrowLeft, BookOpen, Compass, Home, Store } from 'lucide-react';
 import { Language } from '../types';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { useCatalog } from '../contexts/AuthContext';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 import SEO from './SEO';
 
 export type NotFoundReason = 'page' | 'product' | 'store' | 'category' | 'article';
@@ -18,6 +19,9 @@ export default function NotFoundPage({
   onNavigate,
 }: NotFoundPageProps) {
   const isFa = language === 'fa';
+  const { siteSettings } = useCatalog();
+  const brandLogoSrc = resolveSiteBrandLogo(siteSettings);
+  const brandName = isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn;
 
   const copyMap: Record<NotFoundReason, { titleFa: string; descFa: string; titleEn: string; descEn: string }> = {
     page: {
@@ -77,12 +81,12 @@ export default function NotFoundPage({
             className="flex items-center gap-2.5 text-sm font-black"
           >
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={brandLogoSrc}
+              alt={`لوگوی ${brandName}`}
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db]"
             />
-            <span>dotVisionX</span>
+            <span>{brandName}</span>
           </a>
 
           <a

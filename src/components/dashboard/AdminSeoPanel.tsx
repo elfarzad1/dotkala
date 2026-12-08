@@ -30,6 +30,12 @@ import {
 import { getAuthHeaders } from '../../utils/authHeaders';
 import { useAuth } from '../../contexts/AuthContext';
 import { isProductPubliclyVisible } from '../../utils/productVisibility';
+import {
+  INPUT_LIMITS,
+  sanitizeTypedInput,
+  hasDisruptivePattern,
+  isSafeHttpOrRelativeUrl,
+} from '../../utils/inputSanitizer';
 
 interface SeoOverviewResponse {
   generatedAt: string;
@@ -756,6 +762,19 @@ export default function AdminSeoPanel({
 
   const handleSaveSeoOverride = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      hasDisruptivePattern(overrideTitleFa) ||
+      hasDisruptivePattern(overrideDescFa) ||
+      hasDisruptivePattern(overrideTitleEn) ||
+      hasDisruptivePattern(overrideDescEn)
+    ) {
+      onNotify(isFa ? 'کاراکترهای غیرمجاز در متاتگ سئو وجود دارد.' : 'Invalid characters detected in SEO override.', true);
+      return;
+    }
+    if (overrideOgImage.trim() && !isSafeHttpOrRelativeUrl(overrideOgImage)) {
+      onNotify(isFa ? 'آدرس تصویر og:image معتبر نیست.' : 'Invalid og:image URL.', true);
+      return;
+    }
     setOverrideSaving(true);
     try {
       const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
@@ -766,11 +785,11 @@ export default function AdminSeoPanel({
         body: JSON.stringify({
           entityType: mappedOverrideTarget.entityType,
           entityKey: mappedOverrideTarget.entityKey,
-          titleFa: overrideTitleFa.trim() || null,
-          descriptionFa: overrideDescFa.trim() || null,
-          titleEn: overrideTitleEn.trim() || null,
-          descriptionEn: overrideDescEn.trim() || null,
-          ogImage: overrideOgImage.trim() || null,
+          titleFa: sanitizeTypedInput(overrideTitleFa, 160).trim() || null,
+          descriptionFa: sanitizeTypedInput(overrideDescFa, 400, { multiline: true }).trim() || null,
+          titleEn: sanitizeTypedInput(overrideTitleEn, 160).trim() || null,
+          descriptionEn: sanitizeTypedInput(overrideDescEn, 400, { multiline: true }).trim() || null,
+          ogImage: sanitizeTypedInput(overrideOgImage, INPUT_LIMITS.url).trim() || null,
           noIndex: overrideNoIndex,
           focusKeywords: optimizedMeta?.focusKeywords || [],
         }),
@@ -1558,7 +1577,7 @@ export default function AdminSeoPanel({
                     type="text"
                     maxLength={160}
                     value={overrideTitleFa}
-                    onChange={(e) => setOverrideTitleFa(e.target.value)}
+                    onChange={(e) => setOverrideTitleFa(sanitizeTypedInput(e.target.value, 160))}
                     placeholder={entityPreview.title}
                     className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-2.5 text-xs text-[#25332d]"
                   />
@@ -1571,8 +1590,9 @@ export default function AdminSeoPanel({
                   <input
                     type="text"
                     dir="ltr"
+                    maxLength={INPUT_LIMITS.url}
                     value={overrideOgImage}
-                    onChange={(e) => setOverrideOgImage(e.target.value)}
+                    onChange={(e) => setOverrideOgImage(sanitizeTypedInput(e.target.value, INPUT_LIMITS.url))}
                     placeholder="https://dotvisionx.com/og-default.jpg"
                     className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-2.5 text-xs text-[#25332d] font-mono"
                   />
@@ -1587,7 +1607,7 @@ export default function AdminSeoPanel({
                     rows={2}
                     maxLength={400}
                     value={overrideDescFa}
-                    onChange={(e) => setOverrideDescFa(e.target.value)}
+                    onChange={(e) => setOverrideDescFa(sanitizeTypedInput(e.target.value, 400, { multiline: true }))}
                     placeholder={entityPreview.description}
                     className="w-full rounded-lg border border-[#dce4db] bg-white p-2 text-xs text-[#25332d]"
                   />
@@ -1694,8 +1714,9 @@ export default function AdminSeoPanel({
               <input
                 type="text"
                 required
+                maxLength={200}
                 value={articleTopic}
-                onChange={(e) => setArticleTopic(e.target.value)}
+                onChange={(e) => setArticleTopic(sanitizeTypedInput(e.target.value, 200))}
                 placeholder={isFa ? 'مثال: راهنمای ست کردن فرش دستباف تبریز با دکوراسیون مدرن' : 'e.g. Guide to choosing Tabriz handmade rugs'}
                 className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
               />
@@ -1730,8 +1751,9 @@ export default function AdminSeoPanel({
               <div className="flex items-center gap-2" dir="ltr">
                 <input
                   type="text"
+                  maxLength={200}
                   value={ssrPathInput}
-                  onChange={(e) => setSsrPathInput(e.target.value)}
+                  onChange={(e) => setSsrPathInput(sanitizeTypedInput(e.target.value, 200))}
                   placeholder="/product/... or /blog/..."
                   className="flex-1 min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs font-mono text-[#25332d]"
                 />
@@ -1821,8 +1843,9 @@ export default function AdminSeoPanel({
         <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
           <input
             type="text"
+            maxLength={200}
             value={offlineTopic}
-            onChange={(e) => setOfflineTopic(e.target.value)}
+            onChange={(e) => setOfflineTopic(sanitizeTypedInput(e.target.value, 200))}
             placeholder={
               offlineModeType === 'article'
                 ? isFa ? 'موضوع مقاله (مثلاً راهنمای فرش مدرن پذیرایی)' : 'Article topic'
@@ -1832,8 +1855,9 @@ export default function AdminSeoPanel({
           />
           <input
             type="text"
+            maxLength={INPUT_LIMITS.shortLabel}
             value={offlineCategory}
-            onChange={(e) => setOfflineCategory(e.target.value)}
+            onChange={(e) => setOfflineCategory(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
             placeholder={isFa ? 'دسته‌بندی (مثلاً فرش)' : 'Category'}
             className="min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
           />
@@ -1920,8 +1944,9 @@ export default function AdminSeoPanel({
           <textarea
             dir="ltr"
             rows={5}
+            maxLength={60000}
             value={importJsonText}
-            onChange={(e) => setImportJsonText(e.target.value)}
+            onChange={(e) => setImportJsonText(e.target.value.slice(0, 60000))}
             placeholder='{"kind":"article","titleFa":"...","slug":"...","contentFa":"..."}'
             className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-3 text-xs font-mono text-[#25332d]"
           />

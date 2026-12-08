@@ -165,7 +165,7 @@ export default function CompanyProductsScreen({
       categorySlug: p.categorySlug || p.category || 'rug',
       collectionId: p.collectionId || null,
       tags: p.tags || [],
-      sellerName: p.sellerName || 'dotVisionX Prime',
+      sellerName: p.sellerName || '',
       sellerId: p.sellerId
     }));
 
@@ -197,10 +197,10 @@ export default function CompanyProductsScreen({
     }
 
     // Only add presets if brandFilter is NOT set (public main catalog)
-    const presetRugs = !brandFilter ? RUG_MATERIALS.map(item => ({ ...item, category: 'rug', sellerName: 'dotVisionX Presets' })) : [];
-    const presetTablos = !brandFilter ? TABLO_RUG_MATERIALS.map(item => ({ ...item, category: 'table-rug', sellerName: 'dotVisionX Presets' })) : [];
-    const presetFloors = !brandFilter ? FLOOR_MATERIALS.map(item => ({ ...item, category: 'floor-covering', sellerName: 'dotVisionX Presets' })) : [];
-    const presetWalls = !brandFilter ? WALL_MATERIALS.map(item => ({ ...item, category: 'wall-covering', sellerName: 'dotVisionX Presets' })) : [];
+    const presetRugs = !brandFilter ? RUG_MATERIALS.map(item => ({ ...item, category: 'rug', sellerName: '' })) : [];
+    const presetTablos = !brandFilter ? TABLO_RUG_MATERIALS.map(item => ({ ...item, category: 'table-rug', sellerName: '' })) : [];
+    const presetFloors = !brandFilter ? FLOOR_MATERIALS.map(item => ({ ...item, category: 'floor-covering', sellerName: '' })) : [];
+    const presetWalls = !brandFilter ? WALL_MATERIALS.map(item => ({ ...item, category: 'wall-covering', sellerName: '' })) : [];
 
     const combined = [...items, ...customRugs, ...presetRugs, ...presetTablos, ...presetFloors, ...presetWalls];
     
@@ -398,7 +398,9 @@ export default function CompanyProductsScreen({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={onBackHome}
+              aria-label={isFa ? 'بازگشت به صفحه اصلی' : 'Back to Home'}
               className={`h-11 w-11 flex items-center justify-center rounded-full cursor-pointer transition active:scale-90 ${
                 isLight ? 'hover:bg-slate-200 text-slate-700' : 'hover:bg-white/5 text-gray-400'
               }`}
@@ -425,6 +427,7 @@ export default function CompanyProductsScreen({
           <div className="flex items-center gap-2">
             <button type="button" onClick={handleCopyUrl} className={`sm:hidden min-h-11 px-2 text-[10px] font-bold rounded-xl ${isLight ? 'bg-white text-[#40574b]' : 'bg-white/10 text-white'}`}>{copiedUrl ? (isFa ? 'کپی شد' : 'Copied') : (isFa ? 'کپی آدرس' : 'Copy link')}</button>
             <button
+              type="button"
               onClick={() => setLanguage(isFa ? 'en' : 'fa')}
               className={`px-3 py-1.5 text-[10.5px] font-black rounded-xl transition active:scale-95 ${
                 isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/5 hover:bg-white/10 text-slate-300'
@@ -433,7 +436,9 @@ export default function CompanyProductsScreen({
               {isFa ? 'English' : 'فارسی'}
             </button>
             <button
+              type="button"
               onClick={() => setTheme(isLight ? 'dark' : 'light')}
+              aria-label={isFa ? 'تغییر تم روشن و تاریک' : 'Toggle theme'}
               className={`p-2 rounded-xl transition active:scale-95 ${
                 isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/5 hover:bg-white/10 text-slate-300'
               }`}
@@ -454,6 +459,7 @@ export default function CompanyProductsScreen({
             </span>
           </div>
           <button
+            type="button"
             onClick={handleCopyUrl}
             className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black flex items-center gap-1 transition cursor-pointer active:scale-95 shrink-0 ${
               copiedUrl 
@@ -531,6 +537,7 @@ export default function CompanyProductsScreen({
               isLight ? 'bg-slate-100 border-slate-200' : 'bg-black/30 border-white/10'
             }`}>
               <button
+                type="button"
                 onClick={() => setActiveTab('company-all')}
                 className={`px-5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
                   activeTab === 'company-all'
@@ -543,6 +550,7 @@ export default function CompanyProductsScreen({
               </button>
 
               <button
+                type="button"
                 onClick={() => setActiveTab('favorites')}
                 className={`px-5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
                   activeTab === 'favorites'
@@ -585,6 +593,7 @@ export default function CompanyProductsScreen({
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedItems([])}
                   className="px-3 py-1 rounded-xl bg-amber-500 text-white text-[10px] font-black cursor-pointer hover:bg-amber-600 transition active:scale-95 shadow-sm shrink-0"
                 >
@@ -610,6 +619,7 @@ export default function CompanyProductsScreen({
                   const isCatLocked = lockedCategory !== null && cat.id !== 'all' && cat.baseType !== lockedCategory;
                   return (
                     <button
+                      type="button"
                       key={cat.id}
                       onClick={() => {
                         if (isCatLocked) {
@@ -749,6 +759,7 @@ export default function CompanyProductsScreen({
 
                       {/* Top Heart Favorite Button */}
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           toggleFavorite(item.id);
@@ -834,6 +845,7 @@ export default function CompanyProductsScreen({
                       {idx + 1}
                     </span>
                     <button
+                      type="button"
                       onClick={() => setSelectedItems(prev => prev.filter(i => i.id !== sItem.id))}
                       aria-label={isFa ? `حذف ${sItem.nameFa || 'محصول'} از انتخاب` : `Remove ${sItem.nameEn || 'product'}`}
                       className="absolute -top-2 -left-2 h-6 w-6 bg-[#304b3d] text-white rounded-full transition flex items-center justify-center cursor-pointer"
@@ -848,6 +860,7 @@ export default function CompanyProductsScreen({
 
           {/* SIMULATION LAUNCH CTA */}
           <button
+            type="button"
             disabled={isLaunchingSim}
             onClick={handleStartSim}
             className={`w-full md:w-auto min-h-12 px-8 py-3 rounded-2xl bg-[#304b3d] hover:bg-[#405f4d] text-white font-black text-xs transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer ${

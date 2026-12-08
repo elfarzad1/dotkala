@@ -459,7 +459,7 @@ export default function GlobalNavigation() {
                       type="button"
                       onClick={() => setQuery('')}
                       aria-label="پاک کردن جست‌وجو"
-                      className="text-[#78877e] hover:text-[#25332d] cursor-pointer"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#78877e] hover:bg-[#eef2ec] hover:text-[#25332d] cursor-pointer"
                     >
                       <X size={15} />
                     </button>

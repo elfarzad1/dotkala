@@ -155,6 +155,31 @@ export async function getOrCreateResizedMediaVariant(params: {
   return task;
 }
 
+export async function prewarmMediaVariants(params: {
+  uploadsRoot: string;
+  cacheRoot: string;
+  owner: string;
+  file: string;
+  widths?: readonly AllowedMediaWidth[];
+}): Promise<void> {
+  const defaultWidths: readonly AllowedMediaWidth[] = [320, 480, 640, 1200];
+  const targetWidths: readonly AllowedMediaWidth[] =
+    params.widths && params.widths.length > 0 ? params.widths : defaultWidths;
+  for (const width of targetWidths) {
+    try {
+      await getOrCreateResizedMediaVariant({
+        uploadsRoot: params.uploadsRoot,
+        cacheRoot: params.cacheRoot,
+        owner: params.owner,
+        file: params.file,
+        width,
+      });
+    } catch {
+      // Non-blocking pre-warming; on-demand resize handles any missed variant
+    }
+  }
+}
+
 export async function purgeMediaCacheVariants(dataDir: string, owner: string, file: string): Promise<void> {
   if (!SAFE_MEDIA_OWNER_RE.test(owner) || !SAFE_MEDIA_FILE_RE.test(file)) return;
   const cacheRoot = path.resolve(dataDir, 'uploads-cache');

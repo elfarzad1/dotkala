@@ -15,11 +15,13 @@
   font-family: var(--font-sans);
 }
 
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
 
-.no-scrollbar {
+.no-scrollbar,
+.scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -96,4 +98,15 @@ textarea.bg-transparent:focus {
 .npv-glow-cta {
   animation: npvGlowPulse 2.1s ease-in-out infinite;
 }
+
+/* Hide redundant native search clear icon since custom clear button is rendered */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 

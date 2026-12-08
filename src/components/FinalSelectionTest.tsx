@@ -35,8 +35,7 @@ import { isProductPubliclyVisible } from '../utils/productVisibility';
 import AndroidAREngine from './arcamera/AndroidAREngine';
 import { ensureModelViewer } from '../utils/modelViewerLoader';
 import { setMobileDockAction } from '../utils/mobileBottomDock';
-// @ts-ignore
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 
 // Horizontal Carousel Component with Lazy Loading, Drag-to-Scroll & Touch-Swipe
 interface HorizontalCarouselProps {
@@ -252,13 +251,13 @@ export default function FinalSelectionTest({
 
   // Determine active logo image URL:
   // If on company page (brandFilter present): use activeCompanyProfile?.companyLogo if available, or dotVisionXLogo
-  // If on main page (brandFilter is null): use user?.companyLogo if available, or dotVisionXLogo
+  const fallbackSiteLogo = resolveSiteBrandLogo(authContext?.siteSettings);
   const activeLogoUrl = useMemo(() => {
     if (brandFilter) {
-      return activeCompanyProfile?.companyLogo || dotVisionXLogo;
+      return activeCompanyProfile?.companyLogo || fallbackSiteLogo;
     }
-    return user?.companyLogo || dotVisionXLogo;
-  }, [brandFilter, activeCompanyProfile, user]);
+    return user?.companyLogo || fallbackSiteLogo;
+  }, [brandFilter, activeCompanyProfile, user, fallbackSiteLogo]);
 
   // Active brand display name
   const activeCompanyName = useMemo(() => {

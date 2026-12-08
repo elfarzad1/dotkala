@@ -16,7 +16,7 @@ export default function BestProducts({ products, selectedCategory, onSelectCateg
   const { getProductRating, loadAllReviews } = useReviews();
   const { categories, activeCategories } = useCatalog();
   const isHeaderVisible = useScrollHeaderVisible(selectedCategory);
-  const [seed] = useState(() => Math.floor(Math.random() * 0x100000000));
+  const [seed] = useState(0x51a7c3);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const ranked = useMemo(() => rankProducts(products, getProductRating, seed), [products, getProductRating, seed]);
   const displayCategories = useMemo(() => {
@@ -77,7 +77,15 @@ export default function BestProducts({ products, selectedCategory, onSelectCateg
                 <span className="flex aspect-square w-full items-center justify-center bg-[#eef3ec]">
                   {product.imageUrl ? <ResponsiveImage src={product.imageUrl} alt={product.titleFa || ''} widths={[320, 480, 640]} defaultWidth={480} sizes="(max-width: 768px) 50vw, 25vw" className="h-full w-full object-cover" /> : <span className="text-xs text-[#78877e]">بدون تصویر</span>}
                 </span>
-                <span className="block p-4"><strong className="block">{product.titleFa}</strong><span className="mt-2 block text-xs text-[#78877e]">{r.reviewCount ? `★ ${r.avgRating} · ${r.reviewCount} رأی` : 'هنوز امتیازی ثبت نشده'}</span></span>
+                <span className="block p-4">
+                  <strong className="block line-clamp-1 text-sm">{product.titleFa}</strong>
+                  {product.descriptionFa?.trim() && (
+                    <span className="mt-1.5 block text-xs leading-5 text-[#66756d] line-clamp-2">
+                      {product.descriptionFa.trim()}
+                    </span>
+                  )}
+                  <span className="mt-2 block text-xs text-[#78877e]">{r.reviewCount ? `★ ${r.avgRating} · ${r.reviewCount} رأی` : 'هنوز امتیازی ثبت نشده'}</span>
+                </span>
               </button>;
             })}
           </div>

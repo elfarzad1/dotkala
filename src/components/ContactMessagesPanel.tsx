@@ -684,7 +684,7 @@ export default function ContactMessagesPanel({ language, initialThreadId }: Cont
               />
             </div>
 
-            <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto text-xs font-bold">
+            <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto scrollbar-none text-xs font-bold">
               {[
                 { id: 'all', label: `${isFa ? 'همه' : 'All'} (${messages.length})` },
                 { id: 'inquiries', label: `${isFa ? 'استعلام قیمت' : 'Inquiries'} (${inquiriesCount})` },

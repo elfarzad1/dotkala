@@ -6,6 +6,7 @@ import { secureGetItem, secureSetItem } from '../../utils/secureStorage';
 import { showAppToast, requestAppConfirm } from '../common/Toast';
 import AddressMapPicker from '../common/AddressMapPicker';
 import { validateFullAddressInput } from '../../utils/addressValidation';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../../utils/inputSanitizer';
 
 interface AddressBookPanelProps {
   language: 'fa' | 'en';
@@ -117,6 +118,18 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (
+      hasDisruptivePattern(label) ||
+      hasDisruptivePattern(recipientName) ||
+      hasDisruptivePattern(city) ||
+      hasDisruptivePattern(address)
+    ) {
+      showAppToast({
+        type: 'warning',
+        title: isFa ? 'کاراکترهای غیرمجاز در فرم آدرس' : 'Invalid characters in address',
+      });
+      return;
+    }
     const validation = validateFullAddressInput({
       label: label.trim() || (isFa ? 'خانه' : 'Home'),
       recipientName,
@@ -318,10 +331,11 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <label className="block font-bold text-[#304b3d] mb-1">{isFa ? 'عنوان آدرس' : 'Label'}</label>
               <input
                 type="text"
+                maxLength={INPUT_LIMITS.shortLabel}
                 value={label}
-                onChange={(e) => setLabel(e.target.value)}
+                onChange={(e) => setLabel(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
                 placeholder={isFa ? 'مثلاً: خانه، محل کار...' : 'Home, Work...'}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d]"
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
               />
             </div>
             <div>
@@ -331,9 +345,10 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <input
                 type="text"
                 required
+                maxLength={INPUT_LIMITS.name}
                 value={recipientName}
-                onChange={(e) => setRecipientName(e.target.value)}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d]"
+                onChange={(e) => setRecipientName(sanitizeTypedInput(e.target.value, INPUT_LIMITS.name))}
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
               />
             </div>
             <div>
@@ -343,9 +358,10 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <input
                 type="tel"
                 required
+                maxLength={INPUT_LIMITS.phone}
                 value={recipientPhone}
-                onChange={(e) => setRecipientPhone(e.target.value)}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] tabular-nums"
+                onChange={(e) => setRecipientPhone(sanitizeTypedInput(e.target.value, INPUT_LIMITS.phone))}
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 tabular-nums"
               />
             </div>
           </div>
@@ -356,7 +372,7 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <select
                 value={province}
                 onChange={(e) => setProvince(e.target.value)}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d]"
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
               >
                 {PROVINCES.map((p) => (
                   <option key={p} value={p}>
@@ -369,9 +385,10 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <label className="block font-bold text-[#304b3d] mb-1">{isFa ? 'شهر' : 'City'}</label>
               <input
                 type="text"
+                maxLength={INPUT_LIMITS.city}
                 value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d]"
+                onChange={(e) => setCity(sanitizeTypedInput(e.target.value, INPUT_LIMITS.city))}
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
               />
             </div>
             <div>
@@ -381,11 +398,11 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
               <input
                 type="text"
                 required
-                maxLength={10}
+                maxLength={INPUT_LIMITS.postalCode}
                 value={postalCode}
-                onChange={(e) => setPostalCode(e.target.value)}
+                onChange={(e) => setPostalCode(sanitizeTypedInput(e.target.value, INPUT_LIMITS.postalCode))}
                 placeholder={isFa ? '۱۰ رقمی بدون خط تیره' : '10-digit code'}
-                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] tabular-nums"
+                className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 tabular-nums"
               />
             </div>
           </div>
@@ -397,10 +414,11 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
             <textarea
               rows={2}
               required
+              maxLength={INPUT_LIMITS.address}
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
+              onChange={(e) => setAddress(sanitizeTypedInput(e.target.value, INPUT_LIMITS.address, { multiline: true }))}
               placeholder={isFa ? 'حداقل ۱۲ کاراکتر شامل خیابان، کوچه، پلاک و واحد' : 'Street, number, unit...'}
-              className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d]"
+              className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
             />
           </div>
 
@@ -505,17 +523,17 @@ export default function AddressBookPanel({ language }: AddressBookPanelProps) {
                       type="button"
                       onClick={() => openEditForm(item)}
                       aria-label={isFa ? 'ویرایش' : 'Edit'}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#25332d] cursor-pointer"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#25332d] cursor-pointer"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDelete(item.id)}
                       aria-label={isFa ? 'حذف' : 'Delete'}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white cursor-pointer"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

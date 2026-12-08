@@ -19,11 +19,16 @@ import { ProductItem } from '../types/database';
 import {
   BASE_TYPE_LABELS,
   getEffectiveProductCategorySlug,
+  resolveCategoryDef,
   resolveProductOrderingRules,
 } from '../utils/productCategories';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
 import { resolveEffectiveDiscount } from '../utils/discount';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
+import { useReviews } from '../contexts/ReviewsContext';
+import { getSmartHomepageProducts } from '../utils/recommendations';
+import { useRecentlyViewedProducts } from '../utils/recentlyViewed';
+import { INPUT_LIMITS, sanitizeTypedInput } from '../utils/inputSanitizer';
 import DecorHero from './DecorHero';
 import CategoryCarousel from './CategoryCarousel';
 import TopHeaderTools from './TopHeaderTools';
@@ -101,8 +106,9 @@ export default function DecorGateway({
     onNavigate(path);
   };
 
-  const { allUserProfiles, allProducts, activeCategories, categories, storeCollections, suspendedSellerIdsSet } = useCatalog();
+  const { allUserProfiles, allProducts, activeCategories, categories, storeCollections, suspendedSellerIdsSet, siteSettings } = useCatalog();
   const { loading } = useAuthSession();
+  const { getProductRating, loadAllReviews } = useReviews();
   const isHeaderVisible = useScrollHeaderVisible();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 160);
@@ -122,7 +128,10 @@ export default function DecorGateway({
 
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const reducedMotion = useReducedMotion();
-  const [imageSeed] = useState(() => Math.random());
+
+  useEffect(() => {
+    loadAllReviews(true);
+  }, [loadAllReviews]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -138,19 +147,14 @@ export default function DecorGateway({
     [allProducts, suspendedSellerIdsSet]
   );
 
-  const [bestPreviewProducts, setBestPreviewProducts] = useState<ProductItem[]>([]);
-  const previewSelected = useRef(false);
+  const { recentProducts } = useRecentlyViewedProducts(visibleProducts, {
+    limit: isMobileViewport ? 4 : 8,
+  });
 
-  useEffect(() => {
-    if (previewSelected.current || visibleProducts.length === 0) return;
-    const candidates = [...visibleProducts];
-    for (let i = 0; i < Math.min(8, candidates.length); i++) {
-      const chosen = i + Math.floor(Math.random() * (candidates.length - i));
-      [candidates[i], candidates[chosen]] = [candidates[chosen], candidates[i]];
-    }
-    previewSelected.current = true;
-    setBestPreviewProducts(candidates.slice(0, 8));
-  }, [visibleProducts]);
+  const bestPreviewProducts = useMemo(
+    () => getSmartHomepageProducts(visibleProducts, getProductRating, categories, storeCollections, 8),
+    [visibleProducts, getProductRating, categories, storeCollections]
+  );
 
   const images = useMemo(() => {
     const byCategory = new Map<string, string[]>();
@@ -171,16 +175,13 @@ export default function DecorGateway({
         byName.set(name, nameImages);
       }
     }
-    const order = (options: string[] = []) => {
-      const index = Math.floor(imageSeed * options.length);
-      return [...options.slice(index), ...options.slice(0, index)].slice(0, 3);
-    };
+    const order = (options: string[] = []) => options.slice(0, 3);
     return {
       category: (id: string) => order(byCategory.get(id)),
       seller: (id: string, name: string) =>
         order(bySeller.get(id) || byName.get(name.trim().toLocaleLowerCase())),
     };
-  }, [visibleProducts, imageSeed, activeCategories]);
+  }, [visibleProducts, activeCategories]);
 
   // Single-pass O(N) category & seller product indexes
   const { productsByCategoryMap, productsBySellerIdMap, productsBySellerNameMap } = useMemo(() => {
@@ -373,11 +374,11 @@ export default function DecorGateway({
           <a
             href="/"
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
-            aria-label="بازگشت به صفحه اصلی dotVisionX"
+            aria-label={`بازگشت به صفحه اصلی ${siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX'}`}
           >
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={resolveSiteBrandLogo(siteSettings)}
+              alt={`لوگوی ${siteSettings.brandNameFa || siteSettings.brandNameEn || 'dotVisionX'}`}
               width={40}
               height={40}
               decoding="async"
@@ -385,7 +386,7 @@ export default function DecorGateway({
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
             <span className="hidden sm:inline">
-              dotVisionX
+              {siteSettings.brandNameEn || siteSettings.brandNameFa || 'dotVisionX'}
             </span>
           </a>
           <nav aria-label="بخش‌های پاساژ" className="hidden items-center gap-5 text-xs font-bold text-[#617068] md:flex">
@@ -490,8 +491,9 @@ export default function DecorGateway({
                 />
                 <input
                   value={search}
+                  maxLength={INPUT_LIMITS.search}
                   onChange={(event) => {
-                    setSearch(event.target.value);
+                    setSearch(sanitizeTypedInput(event.target.value, { maxLength: INPUT_LIMITS.search }));
                     setBrandPage(0);
                   }}
                   placeholder="جست‌وجوی فروشگاه"
@@ -676,6 +678,7 @@ export default function DecorGateway({
                 {displayedHomepageProducts.map((product) => {
                   const disc = resolveEffectiveDiscount(product, storeCollections);
                   const rules = resolveProductOrderingRules(product, categories);
+                  const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(product, categories), categories);
                   const hasPrice =
                     product.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0;
                   return (
@@ -683,25 +686,37 @@ export default function DecorGateway({
                       type="button"
                       key={product.id}
                       onClick={() => onOpenProduct(product)}
-                      className="group relative overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
+                      className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
                     >
                       {!rules.priceInquiryOnly && disc.hasDiscount && (
                         <span className="absolute start-2.5 top-2.5 z-10 rounded-lg bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white shadow-sm tabular-nums">
                           {disc.discountPercent.toLocaleString('fa-IR')}٪ تخفیف
                         </span>
                       )}
-                      <span className="relative flex aspect-square items-center justify-center overflow-hidden bg-[#e9eee7]">
+                      {catDef?.nameFa && (
+                        <span className="absolute end-2.5 top-2.5 z-10 rounded-lg border border-[#dce4db] bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#304b3d] backdrop-blur-xs">
+                          {catDef.nameFa}
+                        </span>
+                      )}
+                      <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[#e9eee7]">
                         <PreviewImage sources={[product.imageUrl]} fallback="category" label={product.titleFa} />
                       </span>
-                      <span className="block p-3.5 sm:p-4">
-                        <span className="block truncate text-[11px] font-medium text-[#78877e]">
-                          {product.sellerName || 'غرفه همکار dotVisionX'}
-                        </span>
-                        <span className="mt-1 block truncate text-xs sm:text-sm font-black text-[#1e2a24]">
-                          {product.titleFa}
+                      <span className="flex flex-1 flex-col justify-between p-3.5 sm:p-4">
+                        <span>
+                          <span className="block truncate text-[11px] font-medium text-[#78877e]">
+                            {product.sellerName || `غرفه همکار ${siteSettings.brandNameFa || 'dotVisionX'}`}
+                          </span>
+                          <span className="mt-1 block truncate text-xs sm:text-sm font-black text-[#1e2a24]">
+                            {product.titleFa}
+                          </span>
+                          {product.descriptionFa?.trim() && (
+                            <span className="mt-1.5 block text-[11px] leading-5 text-[#697870] line-clamp-2">
+                              {product.descriptionFa.trim()}
+                            </span>
+                          )}
                         </span>
                         {rules.priceInquiryOnly || !hasPrice ? (
-                          <span className="mt-2 inline-block rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          <span className="mt-2 inline-block self-start rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                             استعلام قیمت
                           </span>
                         ) : disc.hasDiscount && disc.finalPrice != null ? (
@@ -736,6 +751,76 @@ export default function DecorGateway({
             </p>
           )}
         </section>
+
+        {/* 4. RECENTLY VIEWED PRODUCTS (Persisted locally per shopper) */}
+        {recentProducts.length > 0 && (
+          <section id="recently-viewed" className="scroll-mt-24 pt-14 sm:pt-16">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <span className="text-xs font-bold text-[#a18b67]">ادامه بررسی انتخاب‌های شما</span>
+                <h2 className="mt-2 text-2xl font-black sm:text-3xl">بازدیدهای اخیر شما</h2>
+                <p className="mt-2 text-sm leading-7 text-[#78877e]">
+                  طرح‌ها و محصولاتی که اخیراً مشاهده کرده‌اید برای دسترسی سریع و مقایسه آسان‌تر.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              {recentProducts.map((product) => {
+                const disc = resolveEffectiveDiscount(product, storeCollections);
+                const rules = resolveProductOrderingRules(product, categories);
+                const catDef = resolveCategoryDef(getEffectiveProductCategorySlug(product, categories), categories);
+                const hasPrice =
+                  product.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0;
+                return (
+                  <button
+                    type="button"
+                    key={product.id}
+                    onClick={() => onOpenProduct(product)}
+                    className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#e6e9e2] bg-white text-right transition hover:-translate-y-1 hover:shadow-lg cursor-pointer"
+                  >
+                    {catDef?.nameFa && (
+                      <span className="absolute end-2.5 top-2.5 z-10 rounded-lg border border-[#dce4db] bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#304b3d]">
+                        {catDef.nameFa}
+                      </span>
+                    )}
+                    <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[#e9eee7]">
+                      <PreviewImage sources={[product.imageUrl]} fallback="category" label={product.titleFa} />
+                    </span>
+                    <span className="flex flex-1 flex-col justify-between p-3.5 sm:p-4">
+                      <span>
+                        <span className="block truncate text-[11px] font-medium text-[#78877e]">
+                          {product.sellerName || siteSettings.brandNameFa || 'dotVisionX'}
+                        </span>
+                        <span className="mt-1 block truncate text-xs sm:text-sm font-black text-[#1e2a24]">
+                          {product.titleFa}
+                        </span>
+                        {product.descriptionFa?.trim() && (
+                          <span className="mt-1.5 block text-[11px] leading-5 text-[#697870] line-clamp-2">
+                            {product.descriptionFa.trim()}
+                          </span>
+                        )}
+                      </span>
+                      {rules.priceInquiryOnly || !hasPrice ? (
+                        <span className="mt-2 inline-block self-start rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          استعلام قیمت
+                        </span>
+                      ) : disc.hasDiscount && disc.finalPrice != null ? (
+                        <span className="mt-2 block text-xs font-black text-rose-700 tabular-nums">
+                          {disc.finalPrice.toLocaleString('fa-IR')} تومان
+                        </span>
+                      ) : (
+                        <span className="mt-2 block text-xs font-bold text-[#304b3d] tabular-nums">
+                          {Number(product.price).toLocaleString('fa-IR')} تومان
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Modal: View All Categories (Sorted alphabetically in Persian + smart search across categories/products/hashtags + clean card layout) */}
@@ -767,7 +852,10 @@ export default function DecorGateway({
                   />
                   <input
                     value={allCategoriesSearch}
-                    onChange={(e) => setAllCategoriesSearch(e.target.value)}
+                    maxLength={INPUT_LIMITS.search}
+                    onChange={(e) =>
+                      setAllCategoriesSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))
+                    }
                     placeholder="جستجوی دسته، محصول یا هشتگ..."
                     className="h-10 w-44 sm:w-60 rounded-full border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 text-xs outline-none focus:border-[#304b3d]"
                   />
@@ -854,7 +942,10 @@ export default function DecorGateway({
                     />
                     <input
                       value={allStoresSearch}
-                      onChange={(e) => setAllStoresSearch(e.target.value)}
+                      maxLength={INPUT_LIMITS.search}
+                      onChange={(e) =>
+                        setAllStoresSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))
+                      }
                       placeholder="جستجوی فروشگاه، کالا، دسته یا هشتگ..."
                       className="h-10 w-48 sm:w-64 rounded-full border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 text-xs outline-none focus:border-[#304b3d]"
                     />

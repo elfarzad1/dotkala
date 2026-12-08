@@ -5,6 +5,7 @@ import { useAuthSession, useCatalog } from '../contexts/AuthContext';
 import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import ResponsiveImage from './common/ResponsiveImage';
+import decorRoomBeige from '../assets/images/decor_room_beige.webp';
 
 interface SmartExhibition {
   id: string;
@@ -25,7 +26,7 @@ const DEFAULT_EXHIBITIONS: SmartExhibition[] = [
     nameEn: 'Golden Expo',
     descriptionFa: 'نمایشگاه طلایی مجلل با جلوه سه‌بعدی و شبیه‌سازی واقعیت افزوده فرش آریا.',
     descriptionEn: 'Curated Golden Expo showcasing the exquisite design of the premium rug in high-fidelity 3D and standalone mobile AR.',
-    coverUrl: 'https://images.unsplash.com/photo-1600121848594-d8644e57abab?auto=format&fit=crop&w=600&q=80',
+    coverUrl: decorRoomBeige,
     glbUrl: '/ar-expo-rug.glb',
     usdzUrl: '/ar-expo-rug.usdz',
     includedRugs: ['rug_tabriz_silk', 'rug_isfahan_azure', 'rug_qashqai_tribal'],

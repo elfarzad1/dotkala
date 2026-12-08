@@ -28,10 +28,9 @@ import { FlooringMaterial, Language } from '../types';
 import { RUG_MATERIALS } from '../data';
 import { useAuth } from '../contexts/AuthContext';
 import { ensureModelViewer } from '../utils/modelViewerLoader';
-
-// Import dotVisionX Logo
-// @ts-ignore
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
+import decorRoomBeige from '../assets/images/decor_room_beige.webp';
+import decorRoomCream from '../assets/images/decor_room_cream.webp';
 
 interface SmartExhibition {
   id: string;
@@ -61,7 +60,7 @@ const DEFAULT_EXHIBITIONS: SmartExhibition[] = [
     nameEn: 'Golden Expo',
     descriptionFa: 'نمایشگاه طلایی مجلل با جلوه سه‌بعدی و شبیه‌سازی واقعیت افزوده فرش آریا.',
     descriptionEn: 'Curated Golden Expo showcasing the exquisite design of the premium rug in high-fidelity 3D and standalone mobile AR.',
-    coverUrl: 'https://images.unsplash.com/photo-1600121848594-d8644e57abab?auto=format&fit=crop&w=600&q=80',
+    coverUrl: decorRoomBeige,
     glbUrl: '/ar-expo-rug.glb',
     usdzUrl: '/ar-expo-rug.usdz',
     includedRugs: ['rug_tabriz_silk', 'rug_isfahan_azure', 'rug_qashqai_tribal']
@@ -299,7 +298,7 @@ export default function RugExpoViewer({
         nameEn: formNameEn,
         descriptionFa: formDescFa,
         descriptionEn: formDescEn,
-        coverUrl: formCoverUrl || 'https://images.unsplash.com/photo-1562575214-da9fcf59b907?auto=format&fit=crop&w=600&q=80',
+        coverUrl: formCoverUrl || decorRoomCream,
         glbUrl: formGlbUrl,
         usdzUrl: formUsdzUrl,
         includedRugs: formIncludedRugs
@@ -312,7 +311,7 @@ export default function RugExpoViewer({
         nameEn: formNameEn,
         descriptionFa: formDescFa,
         descriptionEn: formDescEn,
-        coverUrl: formCoverUrl || 'https://images.unsplash.com/photo-1562575214-da9fcf59b907?auto=format&fit=crop&w=600&q=80',
+        coverUrl: formCoverUrl || decorRoomCream,
         glbUrl: formGlbUrl,
         usdzUrl: formUsdzUrl,
         includedRugs: formIncludedRugs
@@ -719,14 +718,16 @@ export default function RugExpoViewer({
                 }`}>
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl overflow-hidden bg-white flex items-center justify-center border border-amber-500/20">
-                      <img src={dotVisionXLogo} alt="dotVisionX Logo" className="w-full h-full object-contain" />
+                      <img src={resolveSiteBrandLogo(authContext?.siteSettings)} alt="Brand Logo" className="w-full h-full object-contain" />
                     </div>
                     <div className="text-left">
                       <span className="text-[8px] font-extrabold uppercase tracking-widest text-amber-500">
-                        {isFa ? 'اصالت برند و متریال هوشمند' : 'DOTVISIONX OFFICIAL SIGNATURE'}
+                        {isFa ? 'اصالت برند و متریال هوشمند' : 'OFFICIAL BRAND SIGNATURE'}
                       </span>
                       <h4 className="text-xs font-black mt-0.5">
-                        {isFa ? 'لوگو و هویت بصری dotVisionX' : 'dotVisionX Brand Signature'}
+                        {isFa
+                          ? `لوگو و هویت بصری ${authContext?.siteSettings?.brandNameFa || 'dotVisionX'}`
+                          : `${authContext?.siteSettings?.brandNameEn || 'dotVisionX'} Brand Signature`}
                       </h4>
                     </div>
                   </div>
@@ -841,7 +842,7 @@ export default function RugExpoViewer({
                       type="url"
                       value={formCoverUrl}
                       onChange={(e) => setFormCoverUrl(e.target.value)}
-                      placeholder="https://images.unsplash.com/..."
+                      placeholder="https://example.com/cover.webp"
                       className="w-full text-xs p-2 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-gray-500/20 focus:border-cyan-500 outline-none"
                     />
                   </div>

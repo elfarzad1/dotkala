@@ -722,6 +722,7 @@ export default function DashboardPanels({
                           <button
                             type="button"
                             onClick={() => setSelectedHashtags((prev) => prev.filter((t) => t !== tag))}
+                            aria-label={isFa ? `حذف هشتگ ${tag}` : `Remove hashtag ${tag}`}
                             className="hover:text-rose-200 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />

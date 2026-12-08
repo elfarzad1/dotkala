@@ -14,13 +14,14 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { Language } from '../types';
-import { useAuthModal, useAuthSession } from '../contexts/AuthContext';
+import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
 import { useContactMessages } from '../contexts/ContactMessagesContext';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 import SEO from './SEO';
 import TopHeaderTools from './TopHeaderTools';
 import SiteFooter from './common/SiteFooter';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../utils/inputSanitizer';
 
 interface ContactPageProps {
   language: Language;
@@ -33,7 +34,10 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
   const isHeaderVisible = useScrollHeaderVisible();
   const { user } = useAuthSession();
   const { openAuthModal } = useAuthModal();
+  const { siteSettings } = useCatalog();
   const { sendMessage } = useContactMessages();
+  const brandLogoSrc = resolveSiteBrandLogo(siteSettings);
+  const brandName = isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn;
 
   const [formSent, setFormSent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -89,14 +93,23 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
       return;
     }
 
+    if (
+      hasDisruptivePattern(formData.name) ||
+      hasDisruptivePattern(formData.message) ||
+      hasDisruptivePattern(formData.email)
+    ) {
+      setErrorMsg(isFa ? 'کاراکترها یا الگوهای غیرمجاز در متن پیام وجود دارد.' : 'Invalid characters detected in form input.');
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMsg('');
     try {
       await sendMessage({
-        name: formData.name || user.displayName || 'کاربر',
-        phone: formData.phone,
-        email: formData.email || user.email,
-        message: formData.message,
+        name: sanitizeTypedInput(formData.name, INPUT_LIMITS.name) || user.displayName || 'کاربر',
+        phone: sanitizeTypedInput(formData.phone, INPUT_LIMITS.phone),
+        email: sanitizeTypedInput(formData.email, INPUT_LIMITS.email) || user.email,
+        message: sanitizeTypedInput(formData.message, INPUT_LIMITS.message, { multiline: true }),
       });
       setFormSent(true);
       setFormData({
@@ -143,13 +156,13 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
           >
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={brandLogoSrc}
+              alt={`لوگوی ${brandName}`}
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
             <span>
-              dotVisionX
+              {brandName}
             </span>
           </a>
 
@@ -176,15 +189,13 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
       <main className="mx-auto w-full flex-1 max-w-6xl px-5 pt-10 pb-12 sm:px-8 sm:pt-14 space-y-10">
         <div className="max-w-2xl space-y-3">
           <p className="text-xs font-bold text-[#8a6f42]">
-            {isFa ? 'ارتباط مستقیم و پشتیبانی فنی' : 'Direct Support & Inquiries'}
+            {isFa ? siteSettings.contactHeroEyebrowFa : siteSettings.contactHeroEyebrowEn}
           </p>
           <h1 className="text-3xl sm:text-4xl font-black text-[#1f2d27]">
-            {isFa ? 'با تیم dotVisionX در تماس باشید' : 'Get in Touch with dotVisionX'}
+            {isFa ? siteSettings.contactHeroTitleFa : siteSettings.contactHeroTitleEn}
           </h1>
-          <p className="text-sm leading-7 text-[#596960]">
-            {isFa
-              ? 'برای راهنمایی خرید، درخواست همکاری غرفه‌داران یا پیگیری سفارش‌ها می‌توانید از راه‌های زیر یا فرم آنلاین با ما ارتباط بگیرید.'
-              : 'Reach out for product guidance, seller onboarding, or technical assistance.'}
+          <p className="text-sm leading-7 text-[#596960] whitespace-pre-line">
+            {isFa ? siteSettings.contactHeroDescriptionFa : siteSettings.contactHeroDescriptionEn}
           </p>
         </div>
 
@@ -204,9 +215,7 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                   <div>
                     <p className="font-bold text-[#25332d]">{isFa ? 'نشانی دفتر مرکزی:' : 'Address:'}</p>
                     <p className="mt-1 leading-6 text-[#5d6e65]">
-                      {isFa
-                        ? 'پارک علم و فناوری البرز، ساختمان شهدای دانشگاهی، طبقه ۴، مجموعه dotVisionX'
-                        : 'Alborz Science & Technology Park, Shohada Bldg, 4th Floor, dotVisionX'}
+                      {isFa ? siteSettings.contactAddressFa : siteSettings.contactAddressEn}
                     </p>
                   </div>
                 </div>
@@ -218,7 +227,7 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                   <div>
                     <p className="font-bold text-[#25332d]">{isFa ? 'تلفن‌های پشتیبانی:' : 'Phone Numbers:'}</p>
                     <p className="mt-1 font-mono text-[#5d6e65] tabular-nums" dir="ltr">
-                      09120630266 · 09124991451
+                      {siteSettings.contactPhones}
                     </p>
                   </div>
                 </div>
@@ -230,11 +239,11 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                   <div>
                     <p className="font-bold text-[#25332d]">{isFa ? 'پست الکترونیک:' : 'Email:'}</p>
                     <a
-                      href="mailto:neginpardisvira@gmail.com"
+                      href={`mailto:${siteSettings.contactEmail}`}
                       className="mt-1 inline-block font-mono text-[#304b3d] hover:underline"
                       dir="ltr"
                     >
-                      neginpardisvira@gmail.com
+                      {siteSettings.contactEmail}
                     </a>
                   </div>
                 </div>
@@ -246,9 +255,7 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                   <div>
                     <p className="font-bold text-[#25332d]">{isFa ? 'ساعات پاسخگویی:' : 'Support Hours:'}</p>
                     <p className="mt-1 leading-6 text-[#5d6e65] tabular-nums">
-                      {isFa
-                        ? 'شنبه تا چهارشنبه ۹:۰۰ تا ۱۸:۰۰ · پنجشنبه ۹:۰۰ تا ۱۳:۰۰'
-                        : 'Sat – Wed 09:00–18:00 · Thu 09:00–13:00'}
+                      {isFa ? siteSettings.contactHoursFa : siteSettings.contactHoursEn}
                     </p>
                   </div>
                 </div>
@@ -360,10 +367,13 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                       <input
                         type="text"
                         required
+                        maxLength={INPUT_LIMITS.name}
                         value={formData.name}
-                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        onChange={(e) =>
+                          setFormData({ ...formData, name: sanitizeTypedInput(e.target.value, INPUT_LIMITS.name) })
+                        }
                         placeholder={isFa ? 'مثلاً آرش کریمی' : 'Full Name'}
-                        className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:bg-white"
+                        className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 focus:bg-white"
                       />
                     </label>
 
@@ -374,11 +384,14 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                       <input
                         type="text"
                         required
+                        maxLength={INPUT_LIMITS.phone}
                         value={formData.phone}
-                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                        onChange={(e) =>
+                          setFormData({ ...formData, phone: sanitizeTypedInput(e.target.value, INPUT_LIMITS.phone) })
+                        }
                         placeholder={isFa ? '0912...' : 'Phone Number'}
                         dir="ltr"
-                        className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:bg-white text-right"
+                        className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 focus:bg-white text-right"
                       />
                     </label>
                   </div>
@@ -389,25 +402,39 @@ export default function ContactPage({ language, onNavigate, onOpenCart }: Contac
                     </span>
                     <input
                       type="email"
+                      maxLength={INPUT_LIMITS.email}
                       value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, email: sanitizeTypedInput(e.target.value, INPUT_LIMITS.email) })
+                      }
                       placeholder="name@example.com"
                       dir="ltr"
-                      className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:bg-white text-right"
+                      className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#fafaf8] px-3.5 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 focus:bg-white text-right"
                     />
                   </label>
 
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-bold text-[#4c5e56]">
-                      {isFa ? 'متن پیام یا درخواست همکاری' : 'Message'}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#4c5e56]">
+                        {isFa ? 'متن پیام یا درخواست همکاری' : 'Message'}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#78877e] tabular-nums">
+                        {formData.message.length}/{INPUT_LIMITS.message}
+                      </span>
+                    </div>
                     <textarea
                       required
                       rows={5}
+                      maxLength={INPUT_LIMITS.message}
                       value={formData.message}
-                      onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          message: sanitizeTypedInput(e.target.value, INPUT_LIMITS.message, { multiline: true }),
+                        })
+                      }
                       placeholder={isFa ? 'شرح موضوع، سوال فنی یا درخواست خود را بنویسید...' : 'Write your message...'}
-                      className="w-full rounded-xl border border-[#dce4db] bg-[#fafaf8] p-3.5 text-xs leading-6 text-[#25332d] outline-none focus:border-[#304b3d] focus:bg-white resize-y"
+                      className="w-full rounded-xl border border-[#dce4db] bg-[#fafaf8] p-3.5 text-xs leading-6 text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 focus:bg-white resize-y"
                     />
                   </label>
 

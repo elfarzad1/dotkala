@@ -94,14 +94,18 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => dbLogger.clearLogs()}
+              aria-label={isFa ? 'پاک کردن تاریخچه لاگ' : 'Clear Logs'}
               className="p-2 rounded-xl bg-white/5 border border-white/10 hover:bg-rose-500/10 hover:text-rose-400 hover:border-rose-500/20 text-slate-400 transition-all text-xs cursor-pointer"
               title={isFa ? 'پاک کردن تاریخچه لاگ' : 'Clear Logs'}
             >
               <Trash2 className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={onClose}
+              aria-label={isFa ? 'بستن پنجره لاگ' : 'Close logs modal'}
               className="p-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-slate-300 transition-all cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -126,6 +130,7 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
           {/* Filter Pills */}
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={() => setFilter('all')}
               className={`px-3 py-1.5 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
                 filter === 'all'
@@ -136,6 +141,7 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
               {isFa ? 'همه' : 'All'}
             </button>
             <button
+              type="button"
               onClick={() => setFilter('success')}
               className={`px-3 py-1.5 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
                 filter === 'success'
@@ -146,6 +152,7 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
               {isFa ? 'موفق' : 'Success'}
             </button>
             <button
+              type="button"
               onClick={() => setFilter('error')}
               className={`px-3 py-1.5 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
                 filter === 'error'
@@ -206,7 +213,9 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
                     </div>
 
                     <button
+                      type="button"
                       onClick={() => handleCopy(log)}
+                      aria-label={isFa ? 'کپی مشخصات لاگ' : 'Copy log JSON'}
                       className="p-1.5 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-slate-400 hover:text-white transition-all cursor-pointer shrink-0"
                       title={isFa ? 'کپی مشخصات لاگ' : 'Copy log JSON'}
                     >
@@ -250,6 +259,7 @@ export function DbLogViewerModal({ isOpen, onClose, isFa }: DbLogViewerModalProp
             <span>{isFa ? 'سیستم ثبت لاگ زنده فعال است' : 'Live DB Sync Logger active'}</span>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-bold transition-all cursor-pointer"
           >

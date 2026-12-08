@@ -10,6 +10,7 @@ import {
   CategoryFilterKey,
   StoreCollection,
   HeroSlide,
+  SiteCmsSettings,
 } from '../types/database';
 import { localAuthMode, localAuthRequest } from '../lib/localAuth';
 import { BUILTIN_MATERIALS } from '../data';
@@ -18,8 +19,20 @@ import { deleteImageFromStorage } from '../utils/storageUploader';
 import { logServerEvent } from '../utils/serverLogger';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { secureGetItem, secureSetItem, purgeSensitiveClientStorage } from '../utils/secureStorage';
+import {
+  clearGuestFavorites,
+  isValidProductId,
+  loadGuestFavorites,
+  mergeGuestAndAccountFavorites,
+  saveGuestFavorites,
+  toggleGuestFavoriteId,
+} from '../utils/guestWishlist';
 import { createSlug } from '../utils/seo';
 import { DEFAULT_HERO_SLIDES } from '../utils/heroSlides';
+import { DEFAULT_SITE_CMS_SETTINGS, mergeSiteCmsSettings } from '../utils/siteCms';
+import decorRoomBeige from '../assets/images/decor_room_beige.webp';
+import decorRoomIvory from '../assets/images/decor_room_ivory.webp';
+import decorRoomTeal from '../assets/images/decor_room_teal.webp';
 import {
   RENEWAL_WINDOW_MS,
   getEffectiveStockStatus,
@@ -60,6 +73,8 @@ interface AuthContextType {
   createHeroSlide: (input: Omit<HeroSlide, 'id' | 'createdAt'> & { id?: string }) => Promise<HeroSlide>;
   updateHeroSlide: (id: string, updates: Partial<HeroSlide>) => Promise<void>;
   deleteHeroSlide: (id: string) => Promise<void>;
+  siteSettings: SiteCmsSettings;
+  updateSiteSettings: (updates: Partial<SiteCmsSettings>) => Promise<SiteCmsSettings>;
   brandFilter: string | null;
   clearBrandFilter: () => void;
   selectBrand: (brandName: string) => void;
@@ -169,7 +184,7 @@ export const INITIAL_MAGAZINE_ARTICLES: MagazineArticle[] = [
     contentFa: `انتخاب پوشش مناسب برای دیوار و کف یکی از حساس‌ترین مراحل دکوراسیون داخلی است. با توسعه فناوری واقعیت افزوده (AR) و شبیه‌ساز سه‌بعدی dotVisionX، دیگر نیازی به حدس زدن نتیجه یا نگرانی از عدم هماهنگی رنگ‌ها نیست.\n\n### ۱. اندازه‌گیری دقیق ابعاد با خط‌کش هوشمند AR\nشبیه‌ساز dotVisionX به شما اجازه می‌دهد ابعاد فیزیکی هر محصول را به سانتی‌متر تنظیم کنید و بافت کاغذدیواری یا کاشی را با بندکشی دقیق مشاهده نمایید.\n\n### ۲. تست نورپردازی روز، غروب و شب\nیکی از برتری‌های پلاتفرم dotVisionX، امکان تغییر نورپردازی محیط از روز به غروب و شب است تا تاثیر نور محیط روی جلوه بافت مشخص شود.\n\n### ۳. پرو آنلاین با دوربین موبایل\nبا کلیک روی گزینه AR، می‌توانید طرح مورد نظر را مستقیماً روی دیوار واقعی منزل خود قرار داده و تصویر آن را با دوستان و طراح دکوراسیون به اشتراک بگذارید.`,
     author: 'تیم تحریریه dotVisionX',
     publishedAt: '۱۴۰۳/۰۵/۱۵',
-    coverImage: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=1200&auto=format&fit=crop',
+    coverImage: decorRoomIvory,
     isAiGenerated: false
   },
   {
@@ -186,7 +201,7 @@ export const INITIAL_MAGAZINE_ARTICLES: MagazineArticle[] = [
     contentFa: `فرش به عنوان نقطه عطف دکوراسیون خانه‌های ایرانی محسوب می‌شود. تناسب ابعاد فرش با مبلمان و رنگ کف‌پوش اهمیت فوق‌العاده‌ای دارد.\n\n### تکنیک‌های کلیدی:\n• رعایت فاصله حداقل ۳۰ سانتی‌متری فرش از پایه‌های مبل جهت ایجاد تعادل بصری.\n• تست طرح‌های افشان و ترنج‌دار: فرش‌های ترنج‌دار مرکزیت بصری ایجاد می‌کنند و فرش‌های افشان محیط را بزرگتر نشان می‌دهند.\n• استفاده از پرو هوشمند dotVisionX: بدون جابجا کردن وسایل، فرش مورد نظر را زیر پایه مبلمان شبیه‌سازی کنید.`,
     author: 'تیم تحریریه dotVisionX',
     publishedAt: '۱۴۰۳/۰۵/۱۸',
-    coverImage: 'https://images.unsplash.com/photo-1600121848594-d8644e57abab?q=80&w=1200&auto=format&fit=crop',
+    coverImage: decorRoomBeige,
     isAiGenerated: false
   },
   {
@@ -203,7 +218,7 @@ export const INITIAL_MAGAZINE_ARTICLES: MagazineArticle[] = [
     contentFa: `دیوارپوش‌های بتن اکسپوز و اسلب‌های مرمر بزرگ، حس لوکس و مدرن به فضاهای اداری و مسکونی می‌بخشند.\n\n### ویژگی‌های برجسته:\n• طول عمر بالا و نگهداری آسان\n• قابلیت شبیه‌سازی رگه‌های سنگ و جلاپذیری صیقلی در آتلیه dotVisionX\n• قابلیت بندکشی اختصاصی و چیدمان پترن‌های متنوع`,
     author: 'تیم تحریریه dotVisionX',
     publishedAt: '۱۴۰۳/۰۵/۲۰',
-    coverImage: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?q=80&w=1200&auto=format&fit=crop',
+    coverImage: decorRoomTeal,
     isAiGenerated: false
   }
 ];
@@ -268,6 +283,8 @@ export interface CatalogContextType {
   createHeroSlide: AuthContextType['createHeroSlide'];
   updateHeroSlide: AuthContextType['updateHeroSlide'];
   deleteHeroSlide: AuthContextType['deleteHeroSlide'];
+  siteSettings: SiteCmsSettings;
+  updateSiteSettings: AuthContextType['updateSiteSettings'];
   brandFilter: string | null;
   clearBrandFilter: () => void;
   selectBrand: (brandName: string) => void;
@@ -479,6 +496,9 @@ const mapDbToProductItem = (data: any): ProductItem => {
     unitLabelEn: data.unit_label_en ?? null,
     maxOrderQty: data.max_order_qty != null ? Number(data.max_order_qty) : null,
     sizeVariants: Array.isArray(data.size_variants) ? data.size_variants : [],
+    salesCount: data.sales_count != null ? Number(data.sales_count) : 0,
+    avgRating: data.avg_rating != null ? Number(data.avg_rating) : 0,
+    reviewCount: data.review_count != null ? Number(data.review_count) : 0,
   };
 };
 
@@ -560,6 +580,7 @@ const mapDbToHeroSlide = (data: any): HeroSlide => ({
   title: String(data.title || ''),
   description: data.description || '',
   actionLabel: String(data.action_label || 'مشاهده'),
+  actionEnabled: data.action_enabled !== false,
   targetType:
     data.target_type === 'studio' ||
     data.target_type === 'premade-decor' ||
@@ -582,6 +603,7 @@ const mapHeroSlideToDb = (slide: Partial<HeroSlide>): any => {
   if (slide.title !== undefined) data.title = slide.title;
   if (slide.description !== undefined) data.description = slide.description;
   if (slide.actionLabel !== undefined) data.action_label = slide.actionLabel;
+  if (slide.actionEnabled !== undefined) data.action_enabled = slide.actionEnabled;
   if (slide.targetType !== undefined) data.target_type = slide.targetType;
   if (slide.targetValue !== undefined) data.target_value = slide.targetValue;
   if (slide.imageUrl !== undefined) data.image_url = slide.imageUrl;
@@ -605,10 +627,14 @@ const mapDbToCategory = (data: any): CategoryDefinition => {
   const materialsRaw = Array.isArray(data.materials_config)
     ? data.materials_config
     : (fallback?.materialsConfig || []);
+  const aliasesRaw = Array.isArray(data.slug_aliases)
+    ? data.slug_aliases.map((item: unknown) => String(item || '').trim().toLowerCase()).filter(Boolean)
+    : [];
 
   return {
     id: String(data.id || slug),
     slug,
+    slugAliases: aliasesRaw,
     nameFa: String(data.name_fa || fallback?.nameFa || slug),
     nameEn: String(data.name_en || fallback?.nameEn || slug),
     descriptionFa: data.description_fa ?? fallback?.descriptionFa ?? '',
@@ -634,6 +660,7 @@ const mapCategoryToDb = (cat: Partial<CategoryDefinition>): any => {
   const data: any = {};
   if (cat.id !== undefined) data.id = cat.id;
   if (cat.slug !== undefined) data.slug = cat.slug;
+  if (cat.slugAliases !== undefined) data.slug_aliases = cat.slugAliases;
   if (cat.nameFa !== undefined) data.name_fa = cat.nameFa;
   if (cat.nameEn !== undefined) data.name_en = cat.nameEn;
   if (cat.descriptionFa !== undefined) data.description_fa = cat.descriptionFa;
@@ -936,6 +963,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [storeCollections, setStoreCollections] = useState<StoreCollection[]>([]);
   const [heroSlides, setHeroSlides] = useState<HeroSlide[]>(DEFAULT_HERO_SLIDES);
+  const [siteSettings, setSiteSettings] = useState<SiteCmsSettings>(DEFAULT_SITE_CMS_SETTINGS);
   const activeHeroSlides = useMemo(
     () =>
       [...(heroSlides.length > 0 ? heroSlides : DEFAULT_HERO_SLIDES)]
@@ -1004,20 +1032,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthModalNotice(null);
   }, []);
 
-  const [guestFavorites, setGuestFavorites] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('npv_favorites');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [guestFavorites, setGuestFavorites] = useState<string[]>(() => loadGuestFavorites());
+  const syncingGuestWishlistUidRef = useRef<string | null>(null);
 
   const favorites = useMemo(() => {
     return user ? user.favorites : guestFavorites;
   }, [user, guestFavorites]);
 
   const favoriteIdSet = useMemo(() => new Set(favorites), [favorites]);
+
+  useEffect(() => {
+    if (!user) {
+      syncingGuestWishlistUidRef.current = null;
+      return;
+    }
+    if (guestFavorites.length === 0 || rawProducts.length === 0) return;
+    if (syncingGuestWishlistUidRef.current === user.uid) return;
+
+    const validIds = new Set<string>(rawProducts.map((p) => String(p.id)));
+    const { merged, addedCount } = mergeGuestAndAccountFavorites(user.favorites, guestFavorites, validIds);
+    syncingGuestWishlistUidRef.current = user.uid;
+
+    clearGuestFavorites();
+    setGuestFavorites([]);
+
+    if (addedCount === 0) return;
+
+    if (localAuthMode) {
+      void localAuthRequest(`users/${encodeURIComponent(user.uid)}/profile`, { favorites: merged })
+        .then((result) => {
+          if (result?.user) setUser(mapDbToUserProfile(result.user));
+        })
+        .catch(() => {
+          // Keep UI responsive even if transient network error occurs
+        });
+    } else {
+      const updatedUser = { ...user, favorites: merged };
+      setUser(updatedUser);
+      void secureSetItem('npv_demo_user', updatedUser, 'persistent');
+      void secureGetItem<UserProfile[]>('npv_demo_users_list', []).then((previewUsers) => {
+        const updatedList = previewUsers.map((u) => (u.uid === user.uid ? updatedUser : u));
+        return secureSetItem('npv_demo_users_list', updatedList, 'persistent');
+      });
+    }
+  }, [user, guestFavorites, rawProducts]);
 
   // Load public partner store profiles ONLY (non-PII view)
   const loadAllUserProfiles = useCallback(async (_previewMode: boolean, knownProducts?: ProductItem[]) => {
@@ -1306,6 +1364,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 if (Array.isArray(bData.slides)) {
                   setHeroSlides(bData.slides.map(mapDbToHeroSlide));
                 }
+                if (bData.siteSettings && typeof bData.siteSettings === 'object') {
+                  setSiteSettings(mergeSiteCmsSettings(bData.siteSettings));
+                }
                 const mappedProducts = bData.products.map(mapDbToProductItem);
                 setRawProducts(mappedProducts);
                 productScopeRef.current = 'public';
@@ -1367,6 +1428,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setHeroSlides(data.slides.map(mapDbToHeroSlide));
             } catch {
               showAppToast({ type: 'error', title: 'خطا در اتصال', message: 'دریافت اسلایدها از پایگاه داده ناموفق بود.' });
+            }
+            try {
+              const settingsRes = await fetch('/api/site-settings');
+              if (settingsRes.ok) {
+                const sData = await settingsRes.json();
+                if (sData?.settings) setSiteSettings(mergeSiteCmsSettings(sData.settings));
+              }
+            } catch {
+              // fallback to defaults
             }
             await loadAllUserProfiles(false, []);
             await refreshProductsForProfile(activeProfile, true).catch(() => {
@@ -1436,8 +1506,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else {
           localStorage.setItem('npv_demo_hero_slides', JSON.stringify(DEFAULT_HERO_SLIDES));
         }
+        const savedSiteSettings = localStorage.getItem('npv_demo_site_settings');
+        if (savedSiteSettings) {
+          setSiteSettings(mergeSiteCmsSettings(JSON.parse(savedSiteSettings)));
+        }
       } catch {
-        // ignore local category/collection/hero storage read errors
+        // ignore local category/collection/hero/site storage read errors
       }
 
       await loadAllUserProfiles(true, previewProducts);
@@ -2098,8 +2172,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // TOGGLE FAVORITE
   const toggleFavorite = async (productId: string) => {
+    if (!isValidProductId(productId)) return;
+
     if (!user) {
-      openAuthModal('برای استفاده از این ویژگی و افزودن کالا به لیست علاقه‌مندی‌ها، لطفاً وارد حساب کاربری خود شوید یا ثبت‌نام کنید.');
+      const existsInCatalog = rawProducts.some((p) => p.id === productId);
+      const isAlreadyFav = guestFavorites.includes(productId);
+      if (!isAlreadyFav && !existsInCatalog) return;
+      const nextGuest = toggleGuestFavoriteId(guestFavorites, productId);
+      setGuestFavorites(nextGuest);
       return;
     }
 
@@ -2719,18 +2799,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    try {
-      const savedGuestFavs = localStorage.getItem('npv_favorites');
-      if (savedGuestFavs) {
-        const guestFavsArr: string[] = JSON.parse(savedGuestFavs);
-        if (guestFavsArr.includes(productId)) {
-          const nextGuestFavs = guestFavsArr.filter(id => id !== productId);
-          safeLocalStorageSet('npv_favorites', JSON.stringify(nextGuestFavs));
-          setGuestFavorites(nextGuestFavs);
-        }
-      }
-    } catch {
-      // guest favorites cleanup ignored
+    const currentGuestFavs = loadGuestFavorites();
+    if (currentGuestFavs.includes(productId)) {
+      const nextGuestFavs = saveGuestFavorites(currentGuestFavs.filter((id) => id !== productId));
+      setGuestFavorites(nextGuestFavs);
     }
 
     // Attempt removing stored media asset from local server storage if URL exists
@@ -2951,6 +3023,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: input.title.trim(),
       description: input.description?.trim() || '',
       actionLabel: input.actionLabel?.trim() || 'مشاهده',
+      actionEnabled: input.actionEnabled !== false,
       targetType: input.targetType || 'category',
       targetValue: input.targetValue?.trim() || 'categories',
       imageUrl: input.imageUrl.trim(),
@@ -2962,8 +3035,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (localAuthMode) {
-      const response = await fetch(`/api/local-hero/${encodeURIComponent(nextSlide.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapHeroSlideToDb(nextSlide)) });
-      if (!response.ok) throw new Error('ذخیره اسلاید ناموفق بود.');
+      const response = await fetch(`/api/local-hero/${encodeURIComponent(nextSlide.id)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapHeroSlideToDb(nextSlide)) });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData?.error || 'ذخیره اسلاید ناموفق بود.');
+      }
     }
 
     const updated = [...heroSlides, nextSlide].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -3065,6 +3141,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       targetId: id,
       targetType: 'hero_slide',
     });
+  };
+
+  const updateSiteSettings = async (updates: Partial<SiteCmsSettings>): Promise<SiteCmsSettings> => {
+    if (user?.role !== 'admin') {
+      throw new Error('فقط مدیر کل اجازه ویرایش تنظیمات عمومی و صفحات سایت را دارد.');
+    }
+    const merged = mergeSiteCmsSettings({
+      ...siteSettings,
+      ...updates,
+      updatedAt: Date.now(),
+    });
+    if (merged.logoUrl && (merged.logoUrl.startsWith('data:') || merged.logoUrl.startsWith('blob:'))) {
+      throw new Error('لوگوی سایت باید از طریق آپلود فایل سرور ذخیره شود.');
+    }
+
+    let saved = merged;
+    if (localAuthMode) {
+      const response = await fetch('/api/site-settings', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(merged),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result?.error || 'ذخیره تنظیمات سایت ناموفق بود.');
+      }
+      if (result?.settings) {
+        saved = mergeSiteCmsSettings(result.settings);
+      }
+    } else {
+      safeLocalStorageSet('npv_demo_site_settings', JSON.stringify(saved));
+    }
+
+    setSiteSettings(saved);
+    logServerEvent({
+      category: 'admin',
+      action: 'SITE_SETTINGS_UPDATED',
+      message: 'تنظیمات عمومی، لوگو و صفحات سایت به‌روزرسانی شد',
+      actorId: user.uid,
+      actorName: user.displayName,
+      actorRole: user.role,
+      targetId: 'default',
+      targetType: 'site_settings',
+    });
+    return saved;
   };
 
   // TRACK USER INTERESTS
@@ -3172,6 +3294,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createHeroSlide,
     updateHeroSlide,
     deleteHeroSlide,
+    updateSiteSettings,
     clearBrandFilter,
     selectBrand,
     updateSellerProfile,
@@ -3223,6 +3346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createHeroSlide,
     updateHeroSlide,
     deleteHeroSlide,
+    updateSiteSettings,
     clearBrandFilter,
     selectBrand,
     updateSellerProfile,
@@ -3274,6 +3398,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createHeroSlide: (...args: Parameters<AuthContextType['createHeroSlide']>) => actionsImplRef.current.createHeroSlide(...args),
     updateHeroSlide: (...args: Parameters<AuthContextType['updateHeroSlide']>) => actionsImplRef.current.updateHeroSlide(...args),
     deleteHeroSlide: (...args: Parameters<AuthContextType['deleteHeroSlide']>) => actionsImplRef.current.deleteHeroSlide(...args),
+    updateSiteSettings: (...args: Parameters<AuthContextType['updateSiteSettings']>) => actionsImplRef.current.updateSiteSettings(...args),
     clearBrandFilter: () => actionsImplRef.current.clearBrandFilter(),
     selectBrand: (...args: Parameters<AuthContextType['selectBrand']>) => actionsImplRef.current.selectBrand(...args),
     updateSellerProfile: (...args: Parameters<AuthContextType['updateSellerProfile']>) => actionsImplRef.current.updateSellerProfile(...args),
@@ -3374,6 +3499,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createHeroSlide: stableActions.createHeroSlide,
     updateHeroSlide: stableActions.updateHeroSlide,
     deleteHeroSlide: stableActions.deleteHeroSlide,
+    siteSettings,
+    updateSiteSettings: stableActions.updateSiteSettings,
     brandFilter,
     clearBrandFilter: stableActions.clearBrandFilter,
     selectBrand: stableActions.selectBrand,
@@ -3399,6 +3526,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     storeCollections,
     heroSlides,
     activeHeroSlides,
+    siteSettings,
     brandFilter,
     allUserProfiles,
     stableActions,

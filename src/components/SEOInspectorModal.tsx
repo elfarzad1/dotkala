@@ -9,6 +9,7 @@ import { Search, Code2, Globe, Eye, Check, Copy, Share2, Sparkles, X, Bot, Refre
 import { Language } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { getAuthHeaders } from '../utils/authHeaders';
+import decorRoomTeal from '../assets/images/decor_room_teal.webp';
 
 interface SEOInspectorModalProps {
   isOpen: boolean;
@@ -673,7 +674,7 @@ export default function SEOInspectorModal({ isOpen, onClose, language }: SEOInsp
                       >
                         <div className="flex items-start gap-3 flex-1 min-w-0">
                           <img
-                            src={article.coverImage || 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=300'}
+                            src={article.coverImage || decorRoomTeal}
                             alt={article.titleFa}
                             className="w-12 h-12 rounded-lg object-cover shrink-0 border border-slate-800"
                           />
@@ -867,7 +868,7 @@ export default function SEOInspectorModal({ isOpen, onClose, language }: SEOInsp
               <h3 className="text-lg font-bold text-white leading-snug">{selectedArticleModal.titleFa}</h3>
 
               <img
-                src={selectedArticleModal.coverImage || 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=800'}
+                src={selectedArticleModal.coverImage || decorRoomTeal}
                 alt={selectedArticleModal.titleFa}
                 className="w-full h-48 object-cover rounded-xl border border-slate-800"
               />

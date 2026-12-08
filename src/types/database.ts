@@ -50,6 +50,7 @@ export interface CategoryHashtagOption {
 export interface CategoryDefinition {
   id: string;
   slug: string;
+  slugAliases?: string[];
   nameFa: string;
   nameEn: string;
   descriptionFa?: string;
@@ -128,6 +129,7 @@ export interface HeroSlide {
   title: string;
   description?: string;
   actionLabel: string;
+  actionEnabled?: boolean;
   targetType: HeroSlideTargetType;
   targetValue: string;
   imageUrl: string;
@@ -136,6 +138,46 @@ export interface HeroSlide {
   sortOrder: number;
   isActive: boolean;
   createdAt: number;
+}
+
+export interface SiteCmsSettings {
+  brandNameFa: string;
+  brandNameEn: string;
+  brandSloganFa: string;
+  brandSloganEn: string;
+  logoUrl: string;
+  aboutHeroEyebrowFa: string;
+  aboutHeroEyebrowEn: string;
+  aboutHeroTitleFa: string;
+  aboutHeroTitleEn: string;
+  aboutHeroDescriptionFa: string;
+  aboutHeroDescriptionEn: string;
+  aboutPartnerTitleFa: string;
+  aboutPartnerTitleEn: string;
+  aboutPartnerDescriptionFa: string;
+  aboutPartnerDescriptionEn: string;
+  contactHeroEyebrowFa: string;
+  contactHeroEyebrowEn: string;
+  contactHeroTitleFa: string;
+  contactHeroTitleEn: string;
+  contactHeroDescriptionFa: string;
+  contactHeroDescriptionEn: string;
+  contactAddressFa: string;
+  contactAddressEn: string;
+  contactPhones: string;
+  contactEmail: string;
+  contactHoursFa: string;
+  contactHoursEn: string;
+  footerSummaryFa: string;
+  footerSummaryEn: string;
+  footerTrustNoteFa: string;
+  footerTrustNoteEn: string;
+  updatedAt?: number;
+}
+
+export interface RecentProductEntry {
+  productId: string;
+  viewedAt: number;
 }
 
 export interface ProductItem {
@@ -174,6 +216,9 @@ export interface ProductItem {
   unitLabelEn?: string | null;
   maxOrderQty?: number | null;
   sizeVariants?: ProductSizeVariant[];
+  salesCount?: number;
+  avgRating?: number;
+  reviewCount?: number;
 }
 
 export interface ProductSizeVariant {
@@ -211,6 +256,8 @@ export interface ProductReview {
   aiModerationReason?: string;
   moderationStatus?: 'pending' | 'approved' | 'rejected';
   productImageUrl?: string;
+  photos?: string[];
+  isVerifiedBuyer?: boolean;
 }
 
 export type BroadcastScope = 'sellers' | 'customers' | 'all';

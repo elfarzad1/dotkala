@@ -7,10 +7,11 @@ import type { Pool } from 'pg';
 import { localSessionToken } from './localAuthRoutes';
 import { resolveLocalSession } from './localAuth';
 import { logError, sendErrorResponse } from './logger';
-import { processUploadedImageBuffer, purgeMediaCacheVariants } from './mediaTransform';
+import { prewarmMediaVariants, processUploadedImageBuffer, purgeMediaCacheVariants } from './mediaTransform';
 
 const MAX_ABS_FILE_BYTES = 25 * 1024 * 1024;
 const CHAT_ATTACHMENT_MAX_BYTES = 1024 * 1024; // Strict 1 MB limit for chat images
+const REVIEW_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024; // Controlled 2 MB limit for customer review images
 const MIN_CHUNK_BYTES = 16 * 1024;
 const MAX_CHUNK_BYTES = 256 * 1024;
 const MAX_TOTAL_CHUNKS = 256;
@@ -22,7 +23,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SAFE_MEDIA_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
-type UploadCategory = 'catalog' | 'chat-attachment';
+type UploadCategory = 'catalog' | 'chat-attachment' | 'review-attachment';
+
+function resolveUploadCategory(raw: unknown): UploadCategory {
+  if (raw === 'chat-attachment') return 'chat-attachment';
+  if (raw === 'review-attachment') return 'review-attachment';
+  return 'catalog';
+}
 
 interface ChunkUploadMeta {
   uploadId: string;
@@ -54,6 +61,7 @@ function resolveWithin(baseDir: string, ...segments: string[]): string {
 
 function getActorMaxBytes(actor: any, category: UploadCategory = 'catalog'): number {
   if (category === 'chat-attachment') return CHAT_ATTACHMENT_MAX_BYTES;
+  if (category === 'review-attachment') return REVIEW_ATTACHMENT_MAX_BYTES;
   if (actor.role === 'admin') return MAX_ABS_FILE_BYTES;
   const configured = Number(actor.max_image_size_mb || 2.5) * 1024 * 1024;
   if (!Number.isFinite(configured) || configured <= 0) return Math.round(2.5 * 1024 * 1024);
@@ -176,9 +184,9 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
   router.post('/init', requireXhrHeader, async (req, res) => {
     const actor = res.locals.actor;
     const { totalSize, chunkSize, totalChunks, totalSha256, category: rawCategory } = req.body || {};
-    const category: UploadCategory = rawCategory === 'chat-attachment' ? 'chat-attachment' : 'catalog';
+    const category: UploadCategory = resolveUploadCategory(rawCategory);
 
-    if (actor.role === 'visitor' && category !== 'chat-attachment') {
+    if (actor.role === 'visitor' && category === 'catalog') {
       return res.status(403).json({ error: 'Upload not permitted for customer catalog.' });
     }
 
@@ -189,7 +197,9 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
         error:
           category === 'chat-attachment'
             ? 'حجم تصویر در چت نباید بیشتر از ۱ مگابایت باشد.'
-            : 'Image exceeds your account size limit or is invalid.',
+            : category === 'review-attachment'
+              ? 'حجم تصویر ارسالی نظر نباید بیشتر از ۲ مگابایت باشد.'
+              : 'Image exceeds your account size limit or is invalid.',
       });
     }
     if (!Number.isSafeInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_TOTAL_CHUNKS) {
@@ -342,8 +352,8 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
       if (!session) return res.status(404).json({ error: 'Upload session not found or expired.' });
 
       const { sessionDir, meta } = session;
-      const category: UploadCategory = meta.category === 'chat-attachment' ? 'chat-attachment' : 'catalog';
-      if (actor.role === 'visitor' && category !== 'chat-attachment') {
+      const category: UploadCategory = resolveUploadCategory(meta.category);
+      if (actor.role === 'visitor' && category === 'catalog') {
         await fs.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
         return res.status(403).json({ error: 'Upload not permitted.' });
       }
@@ -354,7 +364,9 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
           error:
             category === 'chat-attachment'
               ? 'حجم تصویر در چت نباید بیشتر از ۱ مگابایت باشد.'
-              : 'Image exceeds your account size limit.',
+              : category === 'review-attachment'
+                ? 'حجم تصویر نظر نباید بیشتر از ۲ مگابایت باشد.'
+                : 'Image exceeds your account size limit.',
         });
       }
 
@@ -409,10 +421,15 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
       let finalExtension = rawExtension;
       try {
         const processed = await processUploadedImageBuffer(assembled, {
-          maxDimension: category === 'chat-attachment' ? 1280 : 2560,
-          quality: category === 'chat-attachment' ? 82 : 87,
+          maxDimension: category === 'catalog' ? 2560 : 1280,
+          quality: category === 'catalog' ? 87 : 82,
         });
-        if (category !== 'chat-attachment' || processed.buffer.length <= CHAT_ATTACHMENT_MAX_BYTES) {
+        const maxOutBytes = category === 'chat-attachment'
+          ? CHAT_ATTACHMENT_MAX_BYTES
+          : category === 'review-attachment'
+            ? REVIEW_ATTACHMENT_MAX_BYTES
+            : Number.POSITIVE_INFINITY;
+        if (category === 'catalog' || processed.buffer.length <= maxOutBytes) {
           finalBuffer = processed.buffer;
           finalExtension = processed.ext;
         }
@@ -428,6 +445,15 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
       await fs.mkdir(userUploadDir, { recursive: true });
       await fs.writeFile(finalPath, finalBuffer, { flag: 'wx', mode: 0o600 });
       await fs.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+
+      const cacheRoot = path.resolve(dataDirectory, 'uploads-cache');
+      void prewarmMediaVariants({
+        uploadsRoot: root,
+        cacheRoot,
+        owner: actor.uid,
+        file: finalFileName,
+        widths: category === 'catalog' ? [320, 480, 640, 1200] : [320, 640],
+      });
 
       return res.status(201).json({ url: `/media/${actor.uid}/${finalFileName}` });
     } catch (err) {
@@ -456,8 +482,8 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
   // Legacy single-shot multipart upload (preserved for small direct callers)
   router.post('/', (req, res) => {
     const actor = res.locals.actor;
-    const category: UploadCategory = req.query.category === 'chat-attachment' ? 'chat-attachment' : 'catalog';
-    if (actor.role === 'visitor' && category !== 'chat-attachment') {
+    const category: UploadCategory = resolveUploadCategory(req.query.category);
+    if (actor.role === 'visitor' && category === 'catalog') {
       return sendErrorResponse(res, 403, 'Upload not permitted.');
     }
     upload.single('file')(req, res, async (error) => {
@@ -465,23 +491,30 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
       const rawExtension = imageType(req.file.buffer);
       if (!rawExtension) return sendErrorResponse(res, 400, 'Only JPEG, PNG and WebP images are supported.');
       const maxSize = getActorMaxBytes(actor, category);
-      if ((actor.role === 'seller' || category === 'chat-attachment') && req.file.size > maxSize) {
+      if ((actor.role === 'seller' || category !== 'catalog') && req.file.size > maxSize) {
         return sendErrorResponse(
           res,
           400,
           category === 'chat-attachment'
             ? 'حجم تصویر در چت نباید بیشتر از ۱ مگابایت باشد.'
-            : 'Image exceeds your account size limit.'
+            : category === 'review-attachment'
+              ? 'حجم تصویر نظر نباید بیشتر از ۲ مگابایت باشد.'
+              : 'Image exceeds your account size limit.'
         );
       }
       let finalBuffer = req.file.buffer;
       let finalExtension = rawExtension;
       try {
         const processed = await processUploadedImageBuffer(req.file.buffer, {
-          maxDimension: category === 'chat-attachment' ? 1280 : 2560,
-          quality: category === 'chat-attachment' ? 82 : 87,
+          maxDimension: category === 'catalog' ? 2560 : 1280,
+          quality: category === 'catalog' ? 87 : 82,
         });
-        if (category !== 'chat-attachment' || processed.buffer.length <= CHAT_ATTACHMENT_MAX_BYTES) {
+        const maxOutBytes = category === 'chat-attachment'
+          ? CHAT_ATTACHMENT_MAX_BYTES
+          : category === 'review-attachment'
+            ? REVIEW_ATTACHMENT_MAX_BYTES
+            : Number.POSITIVE_INFINITY;
+        if (category === 'catalog' || processed.buffer.length <= maxOutBytes) {
           finalBuffer = processed.buffer;
           finalExtension = processed.ext;
         }
@@ -495,6 +528,14 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
         const finalPath = resolveWithin(directory, fileName);
         await fs.mkdir(directory, { recursive: true });
         await fs.writeFile(finalPath, finalBuffer, { flag: 'wx', mode: 0o600 });
+        const cacheRoot = path.resolve(dataDirectory, 'uploads-cache');
+        void prewarmMediaVariants({
+          uploadsRoot: root,
+          cacheRoot,
+          owner: actor.uid,
+          file: fileName,
+          widths: category === 'catalog' ? [320, 480, 640, 1200] : [320, 640],
+        });
         return res.status(201).json({ url: `/media/${actor.uid}/${fileName}` });
       } catch (err) {
         logError({ category: 'storage', action: 'UPLOAD_LEGACY_FAILED', message: 'Failed to save uploaded image', statusCode: 503, userId: actor.uid }, err, req);
@@ -510,7 +551,7 @@ export function localStorageRouter(pool: Pool, dataDirectory: string) {
     try {
       const url = `/media/${owner}/${file}`;
       const used = await pool.query(
-        "SELECT 1 FROM public.products WHERE image_url = $1 UNION ALL SELECT 1 FROM public.hero_slides WHERE image_url = $1 UNION ALL SELECT 1 FROM public.categories WHERE cover_image = $1 UNION ALL SELECT 1 FROM public.users WHERE company_logo = $1 UNION ALL SELECT 1 FROM public.magazine_articles WHERE cover_image = $1 OR article_data->>'coverImage' = $1 LIMIT 1",
+        "SELECT 1 FROM public.products WHERE image_url = $1 UNION ALL SELECT 1 FROM public.hero_slides WHERE image_url = $1 UNION ALL SELECT 1 FROM public.categories WHERE cover_image = $1 UNION ALL SELECT 1 FROM public.users WHERE company_logo = $1 UNION ALL SELECT 1 FROM public.magazine_articles WHERE cover_image = $1 OR article_data->>'coverImage' = $1 UNION ALL SELECT 1 FROM public.product_reviews WHERE COALESCE(photos, '[]'::jsonb) ? $1 LIMIT 1",
         [url]
       );
       if (used.rowCount) return sendErrorResponse(res, 409, 'Image is still in use.');

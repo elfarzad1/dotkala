@@ -1,6 +1,7 @@
 import React from 'react';
 import { Building2, ShieldCheck } from 'lucide-react';
 import { Language } from '../../types';
+import { useCatalog } from '../../contexts/AuthContext';
 
 interface SiteFooterProps {
   language: Language;
@@ -17,6 +18,7 @@ export default function SiteFooter({
 }: SiteFooterProps) {
   const isFa = language === 'fa';
   const isDark = variant === 'dark';
+  const { siteSettings } = useCatalog();
 
   const handleLinkClick = (path: string, e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -47,17 +49,13 @@ export default function SiteFooter({
           <p className="flex items-center gap-1.5 font-bold">
             <Building2 size={15} aria-hidden="true" className={isDark ? 'text-[#91ad98]' : 'text-[#304b3d]'} />
             <span>
-              {isFa
-                ? 'dotVisionX بستری هوشمند برای شبیه‌سازی سه‌بعدی و خرید مستقیم از برندهای معتبر دکوراسیون است.'
-                : 'dotVisionX connects verified interior decor boutiques with interactive 3D & AR visualization.'}
+              {isFa ? siteSettings.footerSummaryFa : siteSettings.footerSummaryEn}
             </span>
           </p>
           <p className={`flex items-center gap-1.5 text-[11px] ${isDark ? 'text-slate-400' : 'text-[#78877e]'}`}>
             <ShieldCheck size={13} aria-hidden="true" className={isDark ? 'text-emerald-400' : 'text-emerald-700'} />
             <span>
-              {isFa
-                ? 'ثبت سفارش اختصاصی با تایید هویت، ثبت آدرس روی نقشه و پیگیری مرحله‌به‌مرحله'
-                : 'Verified account checkout, map-pinned delivery, and transparent order tracking'}
+              {isFa ? siteSettings.footerTrustNoteFa : siteSettings.footerTrustNoteEn}
             </span>
           </p>
         </div>

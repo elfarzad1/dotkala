@@ -233,6 +233,14 @@ function getCategoryLookup(list: CategoryDefinition[]): CategoryLookupMaps {
     const idKey = cat.id.toLowerCase();
     if (!byKey.has(slugKey)) byKey.set(slugKey, cat);
     if (!byKey.has(idKey)) byKey.set(idKey, cat);
+    if (Array.isArray(cat.slugAliases)) {
+      for (const alias of cat.slugAliases) {
+        const aliasKey = String(alias || '').toLowerCase().trim();
+        if (aliasKey && !byKey.has(aliasKey)) {
+          byKey.set(aliasKey, cat);
+        }
+      }
+    }
     if (!byBaseType.has(cat.baseType)) byBaseType.set(cat.baseType, cat);
   }
   const built: CategoryLookupMaps = { byKey, byBaseType, first: list[0] };

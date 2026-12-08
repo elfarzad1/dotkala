@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { localSessionToken } from './localAuthRoutes';
 import { resolveLocalSession } from './localAuth';
 import { logError, sendErrorResponse } from './logger';
+import { INPUT_LIMITS, sanitizePlainText } from './inputValidation';
 
 function mapQuestionRow(row: any, includeEmail = false) {
   return {
@@ -118,16 +119,17 @@ export function localQuestionsRouter(pool: Pool) {
   // Authenticated buyer asks a question (always starts in 'pending' until Admin approves)
   router.post('/', async (req, res) => {
     const { productId, question } = req.body || {};
+    const questionRes = sanitizePlainText(question ?? '', INPUT_LIMITS.question, { multiline: true });
     if (
       typeof productId !== 'string' ||
       !productId.trim() ||
       productId.length > 120 ||
-      typeof question !== 'string' ||
-      question.trim().length < 4 ||
-      question.length > 2000
+      !questionRes.ok ||
+      questionRes.value.length < 4
     ) {
-      return res.status(400).json({ error: 'متن پرسش باید حداقل ۴ کاراکتر باشد.' });
+      return res.status(400).json({ error: questionRes.reason || 'متن پرسش باید حداقل ۴ کاراکتر و بدون کاراکتر غیرمجاز باشد.' });
     }
+    const cleanQuestion = questionRes.value;
 
     try {
       const actor = await resolveLocalSession(pool, localSessionToken(req));
@@ -141,7 +143,7 @@ export function localQuestionsRouter(pool: Pool) {
          FROM public.products p
          WHERE p.id = $6 AND p.approved = true
          RETURNING *`,
-        [crypto.randomUUID(), actor.uid, actor.display_name, question.trim(), Date.now(), productId.trim()]
+        [crypto.randomUUID(), actor.uid, actor.display_name, cleanQuestion, Date.now(), productId.trim()]
       );
       if (!inserted.rowCount) {
         return res.status(404).json({ error: 'محصول مورد نظر در دسترس نیست.' });
@@ -157,9 +159,11 @@ export function localQuestionsRouter(pool: Pool) {
   // Only Admin answering auto-publishes; Seller replies preserve existing moderation_status until Admin approves.
   router.patch('/:id/answer', async (req, res) => {
     const { answer } = req.body || {};
-    if (typeof answer !== 'string' || answer.trim().length < 2 || answer.length > 3000) {
-      return sendErrorResponse(res, 400, 'متن پاسخ معتبر نیست.');
+    const answerRes = sanitizePlainText(answer ?? '', INPUT_LIMITS.answer, { multiline: true });
+    if (!answerRes.ok || answerRes.value.length < 2) {
+      return sendErrorResponse(res, 400, answerRes.reason || 'متن پاسخ معتبر نیست.');
     }
+    const cleanAnswer = answerRes.value;
 
     try {
       const actor = await resolveLocalSession(pool, localSessionToken(req));
@@ -181,7 +185,7 @@ export function localQuestionsRouter(pool: Pool) {
              OR EXISTS (SELECT 1 FROM public.products p WHERE p.id = q.product_id AND p.seller_id = $2)
            )
          RETURNING *`,
-        [answer.trim(), actor.uid, actor.display_name, actor.role, Date.now(), req.params.id]
+        [cleanAnswer, actor.uid, actor.display_name, actor.role, Date.now(), req.params.id]
       );
       if (!updated.rowCount) return res.sendStatus(404);
       return res.json({ question: mapQuestionRow(updated.rows[0], actor.role === 'admin') });

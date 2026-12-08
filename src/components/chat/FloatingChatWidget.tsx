@@ -23,6 +23,7 @@ import { ChatMessage } from '../../types/database';
 import { showAppToast } from '../common/Toast';
 import { uploadImageToStorage } from '../../utils/storageUploader';
 import ChatAttachmentImage from './ChatAttachmentImage';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../../utils/inputSanitizer';
 
 interface FloatingChatWidgetProps {
   language: Language;
@@ -291,7 +292,15 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
       return;
     }
 
-    const trimmed = inputText.trim();
+    if (hasDisruptivePattern(inputText)) {
+      showAppToast({
+        type: 'warning',
+        title: isFa ? 'کاراکترها یا الگوهای غیرمجاز در پیام' : 'Invalid characters in message',
+      });
+      return;
+    }
+
+    const trimmed = sanitizeTypedInput(inputText, INPUT_LIMITS.message, { multiline: true }).trim();
     if ((!trimmed && !attachmentFile) || isSending) return;
 
     // Role-based sending (Admin / Seller inside widget)
@@ -699,6 +708,7 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
+                      aria-label={isFa ? 'پیوست عکس' : 'Attach image'}
                       title={isFa ? 'پیوست عکس' : 'Attach image'}
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#dfe8dc] bg-[#f4f7f2] text-[#425d4e] hover:bg-[#e6ede3] transition cursor-pointer"
                     >
@@ -706,11 +716,14 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
                     </button>
                     <textarea
                       value={inputText}
-                      onChange={(e) => setInputText(e.target.value)}
+                      maxLength={INPUT_LIMITS.message}
+                      onChange={(e) =>
+                        setInputText(sanitizeTypedInput(e.target.value, INPUT_LIMITS.message, { multiline: true }))
+                      }
                       onKeyDown={handleKeyDown}
                       rows={1}
                       placeholder={isFa ? 'پاسخ خود را بنویسید...' : 'Write a reply...'}
-                      className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[#e3e9e1] bg-[#f9faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#708f7c]"
+                      className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[#e3e9e1] bg-[#f9faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
                     />
                     <button
                       type="submit"
@@ -1005,6 +1018,7 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
                 <button
                   type="button"
                   onClick={clearAttachment}
+                  aria-label={isFa ? 'حذف تصویر پیوست' : 'Remove attachment'}
                   className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-500 text-white hover:bg-rose-600 transition cursor-pointer"
                 >
                   <X size={12} />
@@ -1027,6 +1041,7 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
+                aria-label={isFa ? 'پیوست عکس' : 'Attach photo'}
                 title={
                   isFa
                     ? 'پیوست عکس (حداکثر ۱ مگابایت · حذف خودکار بعد از ۷ روز)'
@@ -1039,7 +1054,10 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
 
               <textarea
                 value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
+                maxLength={INPUT_LIMITS.message}
+                onChange={(e) =>
+                  setInputText(sanitizeTypedInput(e.target.value, INPUT_LIMITS.message, { multiline: true }))
+                }
                 onKeyDown={handleKeyDown}
                 disabled={Boolean(user?.isSuspended)}
                 rows={1}
@@ -1052,7 +1070,7 @@ export default function FloatingChatWidget({ language }: FloatingChatWidgetProps
                     ? 'پیام خود را بنویسید...'
                     : 'Type a message...'
                 }
-                className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[#e3e9e1] bg-[#f9faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#708f7c] transition placeholder:text-[#9aa69f] disabled:opacity-60"
+                className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[#e3e9e1] bg-[#f9faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition placeholder:text-[#9aa69f] disabled:opacity-60"
               />
 
               <button

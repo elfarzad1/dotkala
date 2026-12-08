@@ -5,6 +5,7 @@ import { logServerEvent } from '../utils/serverLogger';
 import { getAuthHeaders } from '../utils/authHeaders';
 import { secureGetItem, secureSetItem } from '../utils/secureStorage';
 import { localAuthMode } from '../lib/localAuth';
+import { sanitizeReviewPhotos } from '../utils/reviewAnalytics';
 
 async function localReviewsRequest(path = '', method = 'GET', body?: Record<string, unknown>) {
   const response = await fetch(`/api/local-reviews${path}`, {
@@ -30,10 +31,12 @@ interface ReviewsContextType {
     sellerName?: string;
     rating: number;
     comment: string;
+    photos?: string[];
   }) => Promise<void>;
   updateReviewStatus: (
     reviewId: string,
-    status: 'pending' | 'approved' | 'rejected'
+    status: 'pending' | 'approved' | 'rejected',
+    options?: { stripPhotos?: boolean }
   ) => Promise<void>;
   deleteReview: (reviewId: string) => Promise<void>;
   deleteOldReviews: (monthsOld?: number) => Promise<{ deletedCount: number }>;
@@ -64,6 +67,8 @@ const mapRowToReview = (r: any, includeEmail = false): ProductReview => ({
   isFlaggedByAI: Boolean(r.is_flagged_by_ai),
   aiModerationReason: r.ai_moderation_reason,
   moderationStatus: (r.moderation_status || 'approved') as 'pending' | 'approved' | 'rejected',
+  photos: sanitizeReviewPhotos(r.photos),
+  isVerifiedBuyer: Boolean(r.is_verified_buyer),
 });
 
 export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -199,6 +204,7 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     sellerName?: string;
     rating: number;
     comment: string;
+    photos?: string[];
   }) => {
     if (!user) {
       throw new Error('برای ثبت نظر ابتدا باید وارد حساب کاربری شوید.');
@@ -210,6 +216,8 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : 'حساب کاربری شما مسدود شده است و امکان ثبت نظر ندارید.'
       );
     }
+
+    const cleanPhotos = sanitizeReviewPhotos(reviewData.photos);
 
     const newReview: ProductReview = {
       id: 'rev-' + Math.random().toString(36).substr(2, 9),
@@ -224,6 +232,8 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       comment: reviewData.comment.trim(),
       createdAt: Date.now(),
       moderationStatus: 'pending',
+      photos: cleanPhotos,
+      isVerifiedBuyer: false,
     };
 
     if (localAuthMode) {
@@ -231,6 +241,7 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         productId: reviewData.productId,
         rating: reviewData.rating,
         comment: reviewData.comment,
+        photos: cleanPhotos,
       });
       Object.assign(newReview, mapRowToReview(result.review));
       delete newReview.userEmail;
@@ -251,10 +262,11 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  // Admin approves or rejects review publication
+  // Admin approves or rejects review publication (optionally stripping customer photos)
   const updateReviewStatus = async (
     reviewId: string,
-    status: 'pending' | 'approved' | 'rejected'
+    status: 'pending' | 'approved' | 'rejected',
+    options?: { stripPhotos?: boolean }
   ) => {
     if (!user || user.role !== 'admin') {
       throw new Error('تنها مدیر کل سیستم اجازه تغییر وضعیت انتشار نظرات را دارد.');
@@ -263,16 +275,33 @@ export const ReviewsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (localAuthMode) {
       const result = await localReviewsRequest(`/${encodeURIComponent(reviewId)}/status`, 'PATCH', {
         status,
+        ...(options?.stripPhotos ? { stripPhotos: true } : {}),
       });
       const updatedRow = mapRowToReview(result.review, true);
       saveReviewsState(reviews.map((r) => (r.id === reviewId ? { ...r, ...updatedRow } : r)));
       setMyReviews((prev) => prev.map((r) => (r.id === reviewId ? { ...r, ...updatedRow } : r)));
     } else {
       saveReviewsState(
-        reviews.map((r) => (r.id === reviewId ? { ...r, moderationStatus: status } : r))
+        reviews.map((r) =>
+          r.id === reviewId
+            ? {
+                ...r,
+                moderationStatus: status,
+                ...(options?.stripPhotos ? { photos: [] } : {}),
+              }
+            : r
+        )
       );
       setMyReviews((prev) =>
-        prev.map((r) => (r.id === reviewId ? { ...r, moderationStatus: status } : r))
+        prev.map((r) =>
+          r.id === reviewId
+            ? {
+                ...r,
+                moderationStatus: status,
+                ...(options?.stripPhotos ? { photos: [] } : {}),
+              }
+            : r
+        )
       );
     }
 

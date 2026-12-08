@@ -18,6 +18,7 @@ import {
 } from './logger';
 import { EmailLoginLockoutTracker } from './phase1Security';
 import { invalidatePublicBootstrapCache } from './bootstrapCache';
+import { containsDangerousPayload, INPUT_LIMITS, sanitizePlainText, validateSafeUrl } from './inputValidation';
 
 export const localAuthEnabled = process.env.LOCAL_AUTH_MODE === 'true';
 const poolMaxRaw = Number.parseInt(String(process.env.PG_POOL_MAX || '20'), 10);
@@ -255,13 +256,43 @@ localAuthRouter.post('/users/:uid/profile', async (req, res) => {
     if (actor.role === 'admin' && actor.uid === req.params.uid && keys.includes('is_suspended')) return res.status(403).json({ error: 'Cannot suspend your own administrator account.' });
     for (const key of keys) {
       const value = data[key];
-      if (['allowed_categories', 'favorites'].includes(key) && (!Array.isArray(value) || value.length > 500 || value.some(item => typeof item !== 'string' || item.length > 150))) return res.status(400).json({ error: 'Invalid profile value.' });
+      if (['allowed_categories', 'favorites'].includes(key)) {
+        const limit = key === 'favorites' ? 200 : 500;
+        const idPattern = key === 'favorites' ? /^[a-zA-Z0-9_-]{1,120}$/ : /^[a-zA-Z0-9_-]{1,150}$/;
+        if (!Array.isArray(value) || value.length > limit || value.some(item => typeof item !== 'string' || !idPattern.test(item) || containsDangerousPayload(item))) {
+          return res.status(400).json({ error: 'Invalid profile value.' });
+        }
+        if (key === 'favorites') {
+          data[key] = Array.from(new Set(value));
+        }
+      }
       if (['is_suspended', 'allow_direct_chat'].includes(key) && typeof value !== 'boolean') return res.status(400).json({ error: 'Invalid profile value.' });
       if (['upload_limit', 'max_collections', 'store_sort_order'].includes(key) && (!Number.isSafeInteger(value) || value < 0 || value > 100000)) return res.status(400).json({ error: 'Invalid profile value.' });
       if (key === 'max_image_size_mb' && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 100)) return res.status(400).json({ error: 'Invalid profile value.' });
       if (key === 'membership_expires_at' && value !== null && (!Number.isSafeInteger(value) || value < 0)) return res.status(400).json({ error: 'Invalid profile value.' });
-      if (['display_name', 'display_name_en', 'ban_reason', 'location', 'company_logo', 'company_slogan', 'company_description', 'default_language'].includes(key) && value !== null && (typeof value !== 'string' || value.length > 4000 || (key === 'company_logo' && /^(data|blob):/i.test(value)))) return res.status(400).json({ error: 'Invalid profile value.' });
-      if (key === 'custom_menu_config' && (!value || typeof value !== 'object' || Array.isArray(value) || JSON.stringify(value).length > 20000)) return res.status(400).json({ error: 'Invalid profile value.' });
+      if (key === 'company_logo') {
+        const logoRes = validateSafeUrl(value ?? '', { allowRelative: true, maxLength: INPUT_LIMITS.url });
+        if (!logoRes.ok) return res.status(400).json({ error: logoRes.reason || 'Invalid company logo URL.' });
+        data[key] = logoRes.value;
+      } else if (['display_name', 'display_name_en', 'ban_reason', 'location', 'company_slogan', 'company_description', 'default_language'].includes(key) && value !== null) {
+        const max =
+          key === 'company_description' || key === 'ban_reason'
+            ? INPUT_LIMITS.description
+            : key === 'location'
+            ? INPUT_LIMITS.address
+            : key === 'default_language'
+            ? 10
+            : INPUT_LIMITS.title;
+        const textRes = sanitizePlainText(value, max, { multiline: key === 'company_description' || key === 'ban_reason' });
+        if (!textRes.ok) return res.status(400).json({ error: textRes.reason || 'Invalid profile value.' });
+        data[key] = textRes.value;
+      }
+      if (key === 'custom_menu_config') {
+        const serialized = value && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : '';
+        if (!serialized || serialized.length > 20000 || containsDangerousPayload(serialized)) {
+          return res.status(400).json({ error: 'Invalid profile value.' });
+        }
+      }
     }
     const values = keys.map(key => {
       if (key === 'custom_menu_config') return JSON.stringify(data[key]);

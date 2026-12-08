@@ -9,8 +9,8 @@ import {
 } from 'lucide-react';
 import { Language } from '../types';
 import { MagazineArticle } from '../types/database';
-import { useEngagement } from '../contexts/AuthContext';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { useCatalog, useEngagement } from '../contexts/AuthContext';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 import SEO from './SEO';
 import NotFoundPage from './NotFoundPage';
 import TopHeaderTools from './TopHeaderTools';
@@ -100,6 +100,9 @@ export default function BlogPage({ language, articleSlug, onNavigate, onOpenCart
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible(articleSlug);
   const { magazineArticles } = useEngagement();
+  const { siteSettings } = useCatalog();
+  const brandLogoSrc = resolveSiteBrandLogo(siteSettings);
+  const brandName = isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn;
 
   const [categoryFilter, setCategoryFilter] = useState<string>('همه');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -409,13 +412,13 @@ export default function BlogPage({ language, articleSlug, onNavigate, onOpenCart
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
           >
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={brandLogoSrc}
+              alt={`لوگوی ${brandName}`}
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
             <span>
-              dotVisionX
+              {brandName}
             </span>
           </a>
 
@@ -479,7 +482,7 @@ export default function BlogPage({ language, articleSlug, onNavigate, onOpenCart
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
           {BLOG_CATEGORIES.map((cat) => (
             <button
               key={cat}

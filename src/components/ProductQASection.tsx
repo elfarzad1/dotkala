@@ -5,6 +5,7 @@ import { ProductQuestion } from '../types/database';
 import { localAuthMode } from '../lib/localAuth';
 import { secureGetItem, secureSetItem } from '../utils/secureStorage';
 import { showAppToast, requestAppConfirm } from './common/Toast';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../utils/inputSanitizer';
 
 interface ProductQASectionProps {
   productId: string;
@@ -86,7 +87,11 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
       return;
     }
 
-    const text = newQuestion.trim();
+    const text = sanitizeTypedInput(newQuestion, INPUT_LIMITS.question).trim();
+    if (hasDisruptivePattern(newQuestion)) {
+      setSubmitError(isFa ? 'کاراکترها یا الگوهای غیرمجاز در متن پرسش وجود دارد.' : 'Invalid characters in question.');
+      return;
+    }
     if (text.length < 4) {
       setSubmitError(
         isFa ? 'لطفاً پرسش خود را با حداقل ۴ کاراکتر وارد کنید.' : 'Enter at least 4 characters.'
@@ -151,7 +156,14 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
   };
 
   const handleSaveAnswer = async (id: string) => {
-    const trimmed = answerDraft.trim();
+    if (hasDisruptivePattern(answerDraft)) {
+      showAppToast({
+        type: 'warning',
+        title: isFa ? 'کاراکترهای غیرمجاز در پاسخ' : 'Invalid characters in answer',
+      });
+      return;
+    }
+    const trimmed = sanitizeTypedInput(answerDraft, INPUT_LIMITS.answer, { multiline: true }).trim();
     if (trimmed.length < 2 || !user) return;
     setSavingAnswer(true);
     try {
@@ -246,9 +258,10 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                maxLength={INPUT_LIMITS.question}
                 value={newQuestion}
                 onChange={(e) => {
-                  setNewQuestion(e.target.value);
+                  setNewQuestion(sanitizeTypedInput(e.target.value, INPUT_LIMITS.question));
                   if (submitError) setSubmitError('');
                 }}
                 placeholder={
@@ -256,7 +269,7 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
                     ? 'مثلاً: آیا این طرح قابل شستشو است یا ابعاد سفارشی دارد؟'
                     : 'e.g. Is this washable or available in custom size?'
                 }
-                className="flex-1 min-h-11 rounded-xl border border-[#dce4db] bg-[#f8faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#304b3d]"
+                className="flex-1 min-h-11 rounded-xl border border-[#dce4db] bg-[#f8faf7] px-3.5 py-2 text-xs text-[#25332d] outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
               />
               <button
                 type="submit"
@@ -343,7 +356,7 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
                         type="button"
                         onClick={() => void handleDelete(q.id)}
                         aria-label={isFa ? 'حذف پرسش' : 'Delete question'}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white cursor-pointer"
+                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -381,10 +394,11 @@ export default function ProductQASection({ productId, sellerId, language }: Prod
                   <div className="ms-0 sm:ms-9 flex items-center gap-2 pt-1">
                     <input
                       type="text"
+                      maxLength={INPUT_LIMITS.answer}
                       value={answerDraft}
-                      onChange={(e) => setAnswerDraft(e.target.value)}
+                      onChange={(e) => setAnswerDraft(sanitizeTypedInput(e.target.value, INPUT_LIMITS.answer))}
                       placeholder={isFa ? 'پاسخ رسمی خود را بنویسید...' : 'Write your official reply...'}
-                      className="flex-1 min-h-9 rounded-xl border border-[#dce4db] bg-[#f8faf7] px-3 py-1.5 text-xs outline-none focus:border-[#304b3d]"
+                      className="flex-1 min-h-10 rounded-xl border border-[#dce4db] bg-[#f8faf7] px-3 py-1.5 text-xs outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
                     />
                     <button
                       type="button"

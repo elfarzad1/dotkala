@@ -21,23 +21,26 @@ import {
 } from '../../utils/productVisibility';
 import { showAppToast, requestAppConfirm } from '../common/Toast';
 import {
-  fromDateTimeLocalInput,
-  getDiscountScheduleState,
-  normalizeDiscountPercent,
   resolveEffectiveDiscount,
-  toDateTimeLocalInput,
 } from '../../utils/discount';
 import {
   buildUniqueProductTitlesFromFile,
   findDuplicateProductInStore,
   normalizeProductTitleKey,
 } from '../../utils/productTitleUniqueness';
+import {
+  INPUT_LIMITS,
+  hasDisruptivePattern,
+  sanitizeTypedInput,
+} from '../../utils/inputSanitizer';
 import { EditProductModal } from './EditProductModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { LocalOrdersPanel } from './LocalOrdersPanel';
 import QuestionsManagementPanel from './QuestionsManagementPanel';
 import ReviewManagementPanel from '../ReviewManagementPanel';
 import ChatAttachmentImage from '../chat/ChatAttachmentImage';
+import { SellerCollectionsSection } from './seller/SellerCollectionsSection';
+import { SellerStoreSettingsSection } from './seller/SellerStoreSettingsSection';
 import {
   Upload,
   Layers,
@@ -50,16 +53,9 @@ import {
   Edit,
   Trash2,
   ImageIcon,
-  RefreshCw,
   Building2,
-  Globe,
-  ExternalLink,
-  Copy,
   CheckCircle2,
-  ShieldCheck,
-  FileText,
   X,
-  Tag,
   Lock,
   MessageSquare,
   Send,
@@ -68,12 +64,11 @@ import {
   FolderKanban,
   Clock,
   Megaphone,
-  Percent,
   ZoomIn,
-  RotateCcw,
   ChevronLeft,
   ChevronRight,
   Hash,
+  RotateCcw,
 } from 'lucide-react';
 
 export type SellerManagementSection = 'catalog' | 'comms';
@@ -349,45 +344,12 @@ export function SellerPanel({
     }
   };
 
-  // Brand Profile states (Name is immutable for Sellers)
-  const [compLogo, setCompLogo] = useState(user?.companyLogo || '');
-  const [compSlogan, setCompSlogan] = useState(user?.companySlogan || '');
-  const [compDesc, setCompDesc] = useState(user?.companyDescription || '');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [copiedBrandUrl, setCopiedBrandUrl] = useState(false);
-  const compLogoFileInputRef = useRef<HTMLInputElement>(null);
-
-  // Store Collections CRUD states
-  const [newColNameFa, setNewColNameFa] = useState('');
-  const [newColNameEn, setNewColNameEn] = useState('');
-  const [newColDesc, setNewColDesc] = useState('');
-  const [newColDiscountPct, setNewColDiscountPct] = useState('');
-  const [newColDiscountStarts, setNewColDiscountStarts] = useState('');
-  const [newColDiscountEnds, setNewColDiscountEnds] = useState('');
-  const [creatingCol, setCreatingCol] = useState(false);
-  const [editingColId, setEditingColId] = useState<string | null>(null);
-  const [editColNameFa, setEditColNameFa] = useState('');
-  const [editColNameEn, setEditColNameEn] = useState('');
-  const [editColDesc, setEditColDesc] = useState('');
-  const [editColDiscountPct, setEditColDiscountPct] = useState('');
-  const [editColDiscountStarts, setEditColDiscountStarts] = useState('');
-  const [editColDiscountEnds, setEditColDiscountEnds] = useState('');
-  const [savingCol, setSavingCol] = useState(false);
-
   // Seller Chat Inbox states
   const [selectedChatThreadId, setSelectedChatThreadId] = useState<string | null>(null);
   const [chatThreadMessages, setChatThreadMessages] = useState<ChatMessage[]>([]);
   const [chatThreadLoading, setChatThreadLoading] = useState(false);
   const [sellerChatInput, setSellerChatInput] = useState('');
   const [sendingSellerReply, setSendingSellerReply] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      setCompLogo(user.companyLogo || '');
-      setCompSlogan(user.companySlogan || '');
-      setCompDesc(user.companyDescription || '');
-    }
-  }, [user]);
 
   useEffect(() => {
     if (!selectedChatThreadId) return;
@@ -423,8 +385,15 @@ export function SellerPanel({
   const handleSendSellerChatReply = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!canDirectChat || !selectedChatThreadId || !sellerChatInput.trim() || sendingSellerReply) return;
+    if (hasDisruptivePattern(sellerChatInput)) {
+      showAppToast({
+        type: 'error',
+        title: isFa ? 'متن پیام شامل عبارات غیرمجاز است.' : 'Message contains prohibited markup.',
+      });
+      return;
+    }
     setSendingSellerReply(true);
-    const text = sellerChatInput.trim();
+    const text = sanitizeTypedInput(sellerChatInput.trim(), INPUT_LIMITS.message, { multiline: true });
     setSellerChatInput('');
     try {
       const ok = await sendSellerReply(selectedChatThreadId, text);
@@ -439,95 +408,6 @@ export function SellerPanel({
       }
     } finally {
       setSendingSellerReply(false);
-    }
-  };
-
-  const handleResetBrandForm = () => {
-    if (user) {
-      setCompLogo(user.companyLogo || '');
-      setCompSlogan(user.companySlogan || '');
-      setCompDesc(user.companyDescription || '');
-      showAppToast({
-        type: 'info',
-        title: isFa ? 'تغییرات فرم بازنشانی شد.' : 'Form reset to saved values.',
-      });
-    }
-  };
-
-  const handleCopyBrandLink = () => {
-    const slug = user?.uid || '';
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://dotvisionx.com';
-    const fullUrl = `${baseUrl}/store/${encodeURIComponent(slug)}`;
-
-    try {
-      navigator.clipboard.writeText(fullUrl);
-      setCopiedBrandUrl(true);
-      setTimeout(() => setCopiedBrandUrl(false), 2500);
-      showAppToast({
-        type: 'success',
-        title: isFa ? 'لینک اختصاصی فروشگاه کپی شد.' : 'Store URL copied to clipboard.',
-      });
-    } catch {
-      // clipboard fallback
-    }
-  };
-
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    notifyAutoCompressIfOversized([file]);
-    try {
-      showAppToast({
-        type: 'info',
-        title: isFa ? 'در حال بهینه‌سازی و آپلود لوگوی برند...' : 'Optimizing & uploading brand logo...',
-      });
-      const result = await uploadImageWithDetails(file, `logo-${user?.uid || 'seller'}`, {
-        maxBytes: maxImageSizeBytes,
-      });
-      setCompLogo(result.url);
-      showAppToast({
-        type: 'success',
-        title: result.wasCompressed
-          ? isFa
-            ? 'لوگوی فروشگاه بهینه‌سازی و با موفقیت آپلود شد.'
-            : 'Brand logo auto-compressed & uploaded.'
-          : isFa
-          ? 'لوگوی فروشگاه با موفقیت آپلود شد.'
-          : 'Brand logo uploaded successfully.',
-      });
-    } catch (err: any) {
-      showAppToast({
-        type: 'error',
-        title: isFa ? 'خطا در آپلود لوگو به فضای ابری' : 'Failed to upload brand logo.',
-        message: err?.message,
-      });
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingProfile(true);
-    try {
-      // Display name is intentionally excluded here: only Admin may change seller store names after creation
-      await updateSellerProfile({
-        companyLogo: compLogo,
-        companySlogan: compSlogan,
-        companyDescription: compDesc,
-      });
-      showAppToast({
-        type: 'success',
-        title: isFa ? 'اطلاعات هویتی غرفه با موفقیت ذخیره شد.' : 'Store profile saved successfully.',
-      });
-    } catch (err: any) {
-      showAppToast({
-        type: 'error',
-        title: isFa ? 'خطا در ذخیره‌سازی پروفایل' : 'Failed to save profile',
-        message: err.message,
-      });
-    } finally {
-      setSavingProfile(false);
     }
   };
 
@@ -1243,6 +1123,13 @@ export function SellerPanel({
       notifyFeedback(isFa ? 'نام فارسی و نام انگلیسی محصول را با حروف لاتین وارد کنید.' : 'Enter Persian and Latin product names.', true);
       return;
     }
+    if ([titleFa, titleEn, descFa, descEn, singleUnitLabelFa, singleUnitLabelEn].some(hasDisruptivePattern)) {
+      notifyFeedback(
+        isFa ? 'متن واردشده شامل کاراکترها یا کدهای غیرمجاز است.' : 'Input contains prohibited markup or script patterns.',
+        true
+      );
+      return;
+    }
     const singleDup = findDuplicateProductInStore(products, user?.uid, titleFa.trim(), titleEn.trim());
     if (singleDup) {
       notifyFeedback(
@@ -1533,6 +1420,13 @@ export function SellerPanel({
         );
         return;
       }
+      if ([trimmedFa, trimmedEn, row.descriptionFa].some(hasDisruptivePattern)) {
+        notifyFeedback(
+          isFa ? `متن ردیف ${rowNum} شامل کاراکترها یا کدهای غیرمجاز است.` : `Row ${rowNum} contains prohibited markup.`,
+          true
+        );
+        return;
+      }
 
       const faKey = normalizeProductTitleKey(trimmedFa);
       const enKey = normalizeProductTitleKey(trimmedEn);
@@ -1785,7 +1679,7 @@ export function SellerPanel({
         <div className="space-y-5">
           {/* Sub-navigation inside Section 1 */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce4db] bg-white p-3">
-            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-1">
+            <div className="flex max-w-full flex-nowrap overflow-x-auto scrollbar-none sm:flex-wrap items-center gap-1.5 rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-1">
               {import.meta.env.VITE_LOCAL_AUTH === 'true' && <button type="button" onClick={() => setCatalogSubTab('orders')} className={`min-h-9 rounded-lg px-4 py-1.5 text-xs font-bold ${catalogSubTab === 'orders' ? 'bg-[#304b3d] text-white' : 'text-[#4c5e56]'}`}>{isFa ? 'سفارش‌ها' : 'Orders'}</button>}
               <button
                 type="button"
@@ -1924,12 +1818,14 @@ export function SellerPanel({
                   </div>
                   <input
                     type="search"
+                    maxLength={INPUT_LIMITS.search}
                     value={sellerSearch}
                     onChange={(event) => {
-                      setSellerSearch(event.target.value);
+                      setSellerSearch(sanitizeTypedInput(event.target.value, INPUT_LIMITS.search));
                       setSellerPage(1);
                     }}
                     placeholder={isFa ? 'جستجو در عنوان، دسته، جنس یا هشتگ...' : 'Search products or hashtags...'}
+                    aria-label={isFa ? 'جستجو در محصولات غرفه' : 'Search storefront products'}
                     className="min-h-10 w-full sm:w-72 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3.5 text-xs text-[#25332d] placeholder:text-[#84958c] focus:outline-none focus:border-[#304b3d]"
                   />
                 </div>
@@ -2042,9 +1938,10 @@ export function SellerPanel({
                         <div className="flex gap-2">
                           <input
                             type="text"
+                            maxLength={INPUT_LIMITS.tag}
                             value={postBulkTagInput}
                             disabled={postBulkTagSaving}
-                            onChange={(e) => setPostBulkTagInput(e.target.value)}
+                            onChange={(e) => setPostBulkTagInput(sanitizeTypedInput(e.target.value, INPUT_LIMITS.tag))}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
@@ -2343,11 +2240,10 @@ export function SellerPanel({
                               <div className="flex items-center gap-1.5 rounded-xl border border-[#304b3d] bg-white px-2 py-1">
                                 <input
                                   type="text" inputMode="numeric"
-                                  
-                                  
+                                  maxLength={18}
                                   autoFocus
                                   value={formatPriceInput(inlinePriceDraft)}
-                                  onChange={(e) => setInlinePriceDraft(priceDigits(e.target.value))}
+                                  onChange={(e) => setInlinePriceDraft(priceDigits(e.target.value).slice(0, 14))}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                       e.preventDefault();
@@ -2358,14 +2254,16 @@ export function SellerPanel({
                                     }
                                   }}
                                   placeholder={isFa ? 'قیمت (تومان)' : 'Price'}
+                                  aria-label={isFa ? 'قیمت جدید محصول' : 'New product price'}
                                   className="w-28 bg-transparent text-xs font-bold text-[#25332d] focus:outline-none tabular-nums"
                                 />
                                 <button
                                   type="button"
                                   disabled={savingInlinePriceId === prod.id}
                                   onClick={() => handleSaveInlinePrice(prod)}
+                                  aria-label={isFa ? 'ذخیره فوری قیمت' : 'Save Price'}
                                   title={isFa ? 'ذخیره فوری قیمت' : 'Save Price'}
-                                  className="p-1.5 rounded-lg bg-[#304b3d] text-white hover:bg-[#24392e] disabled:opacity-50 cursor-pointer"
+                                  className="min-h-8 min-w-8 flex items-center justify-center p-1.5 rounded-lg bg-[#304b3d] text-white hover:bg-[#24392e] disabled:opacity-50 cursor-pointer"
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                 </button>
@@ -2375,8 +2273,9 @@ export function SellerPanel({
                                     setInlinePriceEditId(null);
                                     setInlinePriceDraft('');
                                   }}
+                                  aria-label={isFa ? 'انصراف از ویرایش قیمت' : 'Cancel price edit'}
                                   title={isFa ? 'انصراف' : 'Cancel'}
-                                  className="p-1.5 rounded-lg border border-[#dce4db] text-[#4c5e56] hover:bg-[#f7f6f2] cursor-pointer"
+                                  className="min-h-8 min-w-8 flex items-center justify-center p-1.5 rounded-lg border border-[#dce4db] text-[#4c5e56] hover:bg-[#f7f6f2] cursor-pointer"
                                 >
                                   <X className="w-3.5 h-3.5" />
                                 </button>
@@ -2461,24 +2360,27 @@ export function SellerPanel({
                               <button
                                 type="button"
                                 onClick={() => (onOpenProduct ? onOpenProduct(prod) : onLaunch(prod.category, prod.id))}
+                                aria-label={isFa ? `مشاهده صفحه ${prod.titleFa}` : `View ${prod.titleEn}`}
                                 title={isFa ? 'مشاهده صفحه محصول' : 'View Product Details'}
-                                className="p-2 rounded-lg bg-[#f7f6f2] border border-[#dce4db] text-[#4c5e56] hover:text-[#304b3d] hover:border-[#304b3d] transition-colors cursor-pointer"
+                                className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-lg bg-[#f7f6f2] border border-[#dce4db] text-[#4c5e56] hover:text-[#304b3d] hover:border-[#304b3d] transition-colors cursor-pointer"
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingProduct(prod)}
+                                aria-label={isFa ? `ویرایش ${prod.titleFa}` : `Edit ${prod.titleEn}`}
                                 title={isFa ? 'ویرایش کامل محصول' : 'Edit Product'}
-                                className="p-2 rounded-lg bg-[#f7f6f2] border border-[#dce4db] text-[#4c5e56] hover:text-[#304b3d] hover:border-[#304b3d] transition-colors cursor-pointer"
+                                className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-lg bg-[#f7f6f2] border border-[#dce4db] text-[#4c5e56] hover:text-[#304b3d] hover:border-[#304b3d] transition-colors cursor-pointer"
                               >
                                 <Edit className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setDeletingSellerProduct(prod)}
+                                aria-label={isFa ? `حذف ${prod.titleFa}` : `Delete ${prod.titleEn}`}
                                 title={isFa ? 'حذف محصول' : 'Delete Product'}
-                                className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
+                                className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -2540,472 +2442,16 @@ export function SellerPanel({
 
           {/* SUB-TAB 1A-2: STORE COLLECTIONS MANAGEMENT */}
           {catalogSubTab === 'collections' && (
-            <div className="max-w-4xl space-y-5">
-              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
-                  <div>
-                    <h3 className="text-sm font-black text-[#25332d] flex items-center gap-2">
-                      <FolderKanban className="w-4 h-4 text-[#304b3d]" />
-                      <span>{isFa ? 'مدیریت کالکشن‌های اختصاصی غرفه' : 'Storefront Collections Manager'}</span>
-                    </h3>
-                    <p className="text-xs text-[#64756d] mt-0.5">
-                      {isFa
-                        ? 'محصولات خود از دسته‌های مختلف (فرش، کاغذدیواری، پارکت و ...) را در کالکشن‌های موضوعی گروه‌بندی کنید.'
-                        : 'Group products from different categories under curated storefront collections.'}
-                    </p>
-                  </div>
-                  <div className="text-xs font-black text-[#304b3d] tabular-nums">
-                    {myCollections.length} / {maxCollections} {isFa ? 'کالکشن' : 'collections'}
-                  </div>
-                </div>
-
-                {/* Quota Progress Bar */}
-                <div className="space-y-1.5">
-                  <div className="w-full h-2 rounded-full bg-[#edf2eb] overflow-hidden">
-                    <div
-                      className="h-full bg-[#304b3d] transition-all"
-                      style={{
-                        width: `${Math.min(100, (myCollections.length / Math.max(1, maxCollections)) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  {myCollections.length >= maxCollections && (
-                    <p className="text-[11px] font-bold text-amber-700">
-                      {isFa
-                        ? `شما به سقف مجاز ${maxCollections} کالکشن رسیده‌اید. برای افزایش سهمیه با مدیر کل تماس بگیرید.`
-                        : `You have reached your ${maxCollections}-collection quota. Contact Admin to increase.`}
-                    </p>
-                  )}
-                </div>
-
-                {/* Create Collection Form */}
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newColNameFa.trim()) return;
-                    const pct = normalizeDiscountPercent(newColDiscountPct);
-                    const startsAt = pct > 0 ? fromDateTimeLocalInput(newColDiscountStarts) : null;
-                    const endsAt = pct > 0 ? fromDateTimeLocalInput(newColDiscountEnds) : null;
-                    if (pct > 0 && startsAt != null && endsAt != null && endsAt < startsAt) {
-                      notifyFeedback(
-                        isFa ? 'تاریخ پایان تخفیف نباید قبل از تاریخ شروع باشد.' : 'End date cannot precede start date.',
-                        true
-                      );
-                      return;
-                    }
-                    setCreatingCol(true);
-                    try {
-                      await createStoreCollection({
-                        nameFa: newColNameFa.trim(),
-                        nameEn: newColNameEn.trim() || undefined,
-                        description: newColDesc.trim() || undefined,
-                        discountPercent: pct > 0 ? pct : null,
-                        discountStartsAt: startsAt,
-                        discountEndsAt: endsAt,
-                      });
-                      setNewColNameFa('');
-                      setNewColNameEn('');
-                      setNewColDesc('');
-                      setNewColDiscountPct('');
-                      setNewColDiscountStarts('');
-                      setNewColDiscountEnds('');
-                      notifyFeedback(
-                        isFa ? `کالکشن «${newColNameFa.trim()}» ساخته شد.` : `Collection "${newColNameFa.trim()}" created.`
-                      );
-                    } catch (err: any) {
-                      notifyFeedback(err?.message || (isFa ? 'خطا در ساخت کالکشن' : 'Failed to create collection'), true);
-                    } finally {
-                      setCreatingCol(false);
-                    }
-                  }}
-                  className="rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-4 space-y-3"
-                >
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <label className="space-y-1 block">
-                      <span className="text-xs font-bold text-[#4c5e56]">
-                        {isFa ? 'نام فارسی کالکشن *' : 'Collection Name (FA) *'}
-                      </span>
-                      <input
-                        type="text"
-                        required
-                        maxLength={60}
-                        disabled={myCollections.length >= maxCollections}
-                        value={newColNameFa}
-                        onChange={(e) => setNewColNameFa(e.target.value)}
-                        placeholder={isFa ? 'مثال: کالکشن پاییزه ونتو' : 'Collection name'}
-                        className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d] disabled:opacity-50"
-                      />
-                    </label>
-                    <label className="space-y-1 block">
-                      <span className="text-xs font-bold text-[#4c5e56]">
-                        {isFa ? 'نام انگلیسی (اختیاری)' : 'English Name (optional)'}
-                      </span>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        maxLength={60}
-                        disabled={myCollections.length >= maxCollections}
-                        value={newColNameEn}
-                        onChange={(e) => setNewColNameEn(e.target.value)}
-                        placeholder="e.g. Veneto Autumn"
-                        className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d] disabled:opacity-50"
-                      />
-                    </label>
-                    <label className="space-y-1 block">
-                      <span className="text-xs font-bold text-[#4c5e56]">
-                        {isFa ? 'توضیح کوتاه (اختیاری)' : 'Short Description'}
-                      </span>
-                      <input
-                        type="text"
-                        maxLength={140}
-                        disabled={myCollections.length >= maxCollections}
-                        value={newColDesc}
-                        onChange={(e) => setNewColDesc(e.target.value)}
-                        placeholder={isFa ? 'توضیح درباره تم و کاربرد کالکشن...' : 'Theme or style summary...'}
-                        className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d] disabled:opacity-50"
-                      />
-                    </label>
-                  </div>
-
-                  {/* Collection Timed Discount Inputs */}
-                  <div className="rounded-xl border border-[#dce4db] bg-white p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-black text-[#304b3d] flex items-center gap-1.5">
-                        <Percent className="w-3.5 h-3.5" />
-                        <span>{isFa ? 'تخفیف زمان‌دار کل کالکشن (اختیاری)' : 'Timed Collection Discount (Optional)'}</span>
-                      </span>
-                      <span className="text-[11px] text-[#64756d]">
-                        {isFa
-                          ? 'اگر روی کالکشن و محصول هر دو تخفیف ثبت شود، فقط آخرین تخفیف اعمال‌شده محاسبه می‌شود.'
-                          : 'Last-applied wins if both collection and product discounts are active.'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <label className="space-y-1 block">
-                        <span className="text-[11px] font-bold text-[#4c5e56]">
-                          {isFa ? 'درصد تخفیف (۰ تا ۹۹٪)' : 'Discount % (0–99)'}
-                        </span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="99"
-                          step="1"
-                          disabled={myCollections.length >= maxCollections}
-                          value={newColDiscountPct}
-                          onChange={(e) => setNewColDiscountPct(e.target.value)}
-                          placeholder="0"
-                          className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs font-bold text-[#25332d] tabular-nums disabled:opacity-50"
-                        />
-                      </label>
-                      <label className="space-y-1 block">
-                        <span className="text-[11px] font-bold text-[#4c5e56]">
-                          {isFa ? 'شروع (اختیاری)' : 'Starts At (Optional)'}
-                        </span>
-                        <input
-                          type="datetime-local"
-                          dir="ltr"
-                          disabled={myCollections.length >= maxCollections || normalizeDiscountPercent(newColDiscountPct) <= 0}
-                          value={newColDiscountStarts}
-                          onChange={(e) => setNewColDiscountStarts(e.target.value)}
-                          className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px] text-[#25332d] disabled:opacity-40"
-                        />
-                      </label>
-                      <label className="space-y-1 block">
-                        <span className="text-[11px] font-bold text-[#4c5e56]">
-                          {isFa ? 'پایان (اختیاری)' : 'Ends At (Optional)'}
-                        </span>
-                        <input
-                          type="datetime-local"
-                          dir="ltr"
-                          disabled={myCollections.length >= maxCollections || normalizeDiscountPercent(newColDiscountPct) <= 0}
-                          value={newColDiscountEnds}
-                          onChange={(e) => setNewColDiscountEnds(e.target.value)}
-                          className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px] text-[#25332d] disabled:opacity-40"
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={creatingCol || !newColNameFa.trim() || myCollections.length >= maxCollections}
-                      className="min-h-10 px-4 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>{creatingCol ? (isFa ? 'در حال ساخت...' : 'Creating...') : isFa ? 'ایجاد کالکشن جدید' : 'Create Collection'}</span>
-                    </button>
-                  </div>
-                </form>
-
-                {/* Collections List */}
-                <div className="space-y-2.5">
-                  {myCollections.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-[#64756d] border border-dashed border-[#dce4db] rounded-2xl">
-                      {isFa
-                        ? 'هنوز هیچ کالکشنی برای غرفه خود نساخته‌اید.'
-                        : 'No collections created yet.'}
-                    </div>
-                  ) : (
-                    myCollections.map((col) => {
-                      const colProductsCount = sellerProducts.filter(
-                        (p) =>
-                          p.collectionId === col.id ||
-                          (p.tags || []).some(
-                            (t) => t === `collection:${col.nameFa}` || (col.nameEn && t === `collection:${col.nameEn}`)
-                          )
-                      ).length;
-                      const isEditing = editingColId === col.id;
-                      const colPct = normalizeDiscountPercent(col.discountPercent);
-                      const colSchedule = getDiscountScheduleState(colPct, col.discountStartsAt, col.discountEndsAt);
-
-                      return (
-                        <div
-                          key={col.id}
-                          className="p-4 rounded-xl border border-[#dce4db] bg-[#fbfbf9] space-y-3"
-                        >
-                          {isEditing ? (
-                            <div className="space-y-3">
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                <input
-                                  type="text"
-                                  value={editColNameFa}
-                                  onChange={(e) => setEditColNameFa(e.target.value)}
-                                  className="min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs font-bold text-[#25332d]"
-                                  placeholder={isFa ? 'نام فارسی' : 'Name FA'}
-                                />
-                                <input
-                                  type="text"
-                                  dir="ltr"
-                                  value={editColNameEn}
-                                  onChange={(e) => setEditColNameEn(e.target.value)}
-                                  className="min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                                  placeholder="Name EN"
-                                />
-                                <input
-                                  type="text"
-                                  value={editColDesc}
-                                  onChange={(e) => setEditColDesc(e.target.value)}
-                                  className="min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                                  placeholder={isFa ? 'توضیحات' : 'Description'}
-                                />
-                              </div>
-
-                              {/* Edit Collection Timed Discount */}
-                              <div className="rounded-xl border border-[#dce4db] bg-white p-3 space-y-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-[11px] font-bold text-[#304b3d] flex items-center gap-1">
-                                    <Percent className="w-3.5 h-3.5" />
-                                    <span>{isFa ? 'درصد تخفیف و زمان‌بندی کالکشن' : 'Collection Discount & Schedule'}</span>
-                                  </span>
-                                  {(normalizeDiscountPercent(editColDiscountPct) > 0 || editColDiscountStarts || editColDiscountEnds) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditColDiscountPct('');
-                                        setEditColDiscountStarts('');
-                                        setEditColDiscountEnds('');
-                                      }}
-                                      className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
-                                    >
-                                      {isFa ? 'حذف تخفیف کالکشن' : 'Clear Discount'}
-                                    </button>
-                                  )}
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="99"
-                                    step="1"
-                                    value={editColDiscountPct}
-                                    onChange={(e) => setEditColDiscountPct(e.target.value)}
-                                    placeholder={isFa ? 'درصد تخفیف (۰-۹۹)' : 'Discount %'}
-                                    className="min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs font-bold text-[#25332d] tabular-nums"
-                                  />
-                                  <input
-                                    type="datetime-local"
-                                    dir="ltr"
-                                    value={editColDiscountStarts}
-                                    onChange={(e) => setEditColDiscountStarts(e.target.value)}
-                                    disabled={normalizeDiscountPercent(editColDiscountPct) <= 0}
-                                    className="min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px] text-[#25332d] disabled:opacity-40"
-                                  />
-                                  <input
-                                    type="datetime-local"
-                                    dir="ltr"
-                                    value={editColDiscountEnds}
-                                    onChange={(e) => setEditColDiscountEnds(e.target.value)}
-                                    disabled={normalizeDiscountPercent(editColDiscountPct) <= 0}
-                                    className="min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px] text-[#25332d] disabled:opacity-40"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="flex justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingColId(null)}
-                                  className="px-3 py-1.5 rounded-lg border border-[#dce4db] bg-white text-xs font-bold text-[#4c5e56] cursor-pointer"
-                                >
-                                  {isFa ? 'انصراف' : 'Cancel'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={savingCol || !editColNameFa.trim()}
-                                  onClick={async () => {
-                                    const nextPct = normalizeDiscountPercent(editColDiscountPct);
-                                    const nextStarts = nextPct > 0 ? fromDateTimeLocalInput(editColDiscountStarts) : null;
-                                    const nextEnds = nextPct > 0 ? fromDateTimeLocalInput(editColDiscountEnds) : null;
-                                    if (nextPct > 0 && nextStarts != null && nextEnds != null && nextEnds < nextStarts) {
-                                      notifyFeedback(
-                                        isFa ? 'تاریخ پایان تخفیف نباید قبل از تاریخ شروع باشد.' : 'End date cannot precede start date.',
-                                        true
-                                      );
-                                      return;
-                                    }
-                                    const discChanged =
-                                      nextPct !== colPct ||
-                                      (nextStarts ?? null) !== (col.discountStartsAt ?? null) ||
-                                      (nextEnds ?? null) !== (col.discountEndsAt ?? null);
-                                    setSavingCol(true);
-                                    try {
-                                      await updateStoreCollection(col.id, {
-                                        nameFa: editColNameFa.trim(),
-                                        nameEn: editColNameEn.trim(),
-                                        description: editColDesc.trim(),
-                                        ...(discChanged
-                                          ? nextPct > 0
-                                            ? {
-                                                discountPercent: nextPct,
-                                                discountStartsAt: nextStarts,
-                                                discountEndsAt: nextEnds,
-                                                discountUpdatedAt: Date.now(),
-                                              }
-                                            : {
-                                                discountPercent: null,
-                                                discountStartsAt: null,
-                                                discountEndsAt: null,
-                                                discountUpdatedAt: null,
-                                              }
-                                          : {}),
-                                      });
-                                      setEditingColId(null);
-                                      notifyFeedback(isFa ? 'کالکشن ویرایش شد.' : 'Collection updated.');
-                                    } catch (err: any) {
-                                      notifyFeedback(err?.message || 'Error updating collection', true);
-                                    } finally {
-                                      setSavingCol(false);
-                                    }
-                                  }}
-                                  className="px-4 py-1.5 rounded-lg bg-[#304b3d] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                                >
-                                  {isFa ? 'ذخیره' : 'Save'}
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="space-y-0.5 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                  <span className="font-black text-[#25332d]">{col.nameFa}</span>
-                                  {col.nameEn && (
-                                    <span className="text-[#64756d] font-mono text-[11px]" dir="ltr">
-                                      ({col.nameEn})
-                                    </span>
-                                  )}
-                                  <span className="text-[#304b3d] font-bold tabular-nums">
-                                    · {colProductsCount} {isFa ? 'محصول' : 'items'}
-                                  </span>
-                                  {colPct > 0 && (
-                                    <span
-                                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-black tabular-nums ${
-                                        colSchedule === 'active'
-                                          ? 'bg-rose-600 text-white'
-                                          : colSchedule === 'scheduled'
-                                          ? 'bg-amber-100 text-amber-800'
-                                          : 'bg-slate-200 text-slate-600'
-                                      }`}
-                                    >
-                                      {isFa ? `${colPct.toLocaleString('fa-IR')}٪ تخفیف` : `${colPct}% OFF`}
-                                      {colSchedule === 'scheduled' && (isFa ? ' · زمان‌بندی شده' : ' · Scheduled')}
-                                      {colSchedule === 'expired' && (isFa ? ' · منقضی' : ' · Expired')}
-                                    </span>
-                                  )}
-                                </div>
-                                {col.description && (
-                                  <p className="text-[11px] text-[#64756d] truncate">{col.description}</p>
-                                )}
-                                {colPct > 0 && (col.discountStartsAt || col.discountEndsAt) && (
-                                  <p className="text-[10px] text-[#64756d] tabular-nums">
-                                    {col.discountStartsAt && (
-                                      <span>
-                                        {isFa ? 'شروع' : 'Start'}: {new Date(col.discountStartsAt).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                                      </span>
-                                    )}
-                                    {col.discountStartsAt && col.discountEndsAt && ' · '}
-                                    {col.discountEndsAt && (
-                                      <span>
-                                        {isFa ? 'پایان' : 'End'}: {new Date(col.discountEndsAt).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                                      </span>
-                                    )}
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingColId(col.id);
-                                    setEditColNameFa(col.nameFa);
-                                    setEditColNameEn(col.nameEn || '');
-                                    setEditColDesc(col.description || '');
-                                    setEditColDiscountPct(col.discountPercent && col.discountPercent > 0 ? String(col.discountPercent) : '');
-                                    setEditColDiscountStarts(toDateTimeLocalInput(col.discountStartsAt));
-                                    setEditColDiscountEnds(toDateTimeLocalInput(col.discountEndsAt));
-                                  }}
-                                  className="p-2 rounded-lg border border-[#dce4db] bg-white text-[#4c5e56] hover:text-[#304b3d] cursor-pointer"
-                                  title={isFa ? 'ویرایش کالکشن و تخفیف' : 'Edit Collection & Discount'}
-                                >
-                                  <Edit className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const ok = await requestAppConfirm({
-                                      title: isFa ? 'حذف کالکشن' : 'Delete Collection',
-                                      message: isFa
-                                        ? `کالکشن «${col.nameFa}» حذف شود؟ (محصولات داخل آن حذف نمی‌شوند و فقط از این کالکشن جدا می‌شوند)`
-                                        : `Delete collection "${col.nameFa}"? Products remain in your catalog.`,
-                                      confirmLabel: isFa ? 'حذف کالکشن' : 'Delete',
-                                      cancelLabel: isFa ? 'انصراف' : 'Cancel',
-                                      isDanger: true,
-                                      isFa,
-                                    });
-                                    if (!ok) return;
-                                    try {
-                                      await deleteStoreCollection(col.id);
-                                      notifyFeedback(isFa ? 'کالکشن حذف شد.' : 'Collection deleted.');
-                                    } catch (err: any) {
-                                      notifyFeedback(err?.message || 'Failed to delete collection', true);
-                                    }
-                                  }}
-                                  className="p-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
-                                  title={isFa ? 'حذف کالکشن' : 'Delete Collection'}
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
+            <SellerCollectionsSection
+              isFa={isFa}
+              myCollections={myCollections}
+              maxCollections={maxCollections}
+              sellerProducts={sellerProducts}
+              createStoreCollection={createStoreCollection}
+              updateStoreCollection={updateStoreCollection}
+              deleteStoreCollection={deleteStoreCollection}
+              notifyFeedback={notifyFeedback}
+            />
           )}
 
           {/* SUB-TAB 1B: SINGLE / BULK UPLOAD */}
@@ -3148,8 +2594,9 @@ export function SellerPanel({
                       </div>
                       <input
                         type="text"
+                        maxLength={INPUT_LIMITS.title}
                         value={titleFa}
-                        onChange={(e) => setTitleFa(e.target.value)}
+                        onChange={(e) => setTitleFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.title))}
                         onBlur={() => {
                           if (titleFa && !titleEn) handleTranslateField(titleFa, 'en', setTitleEn);
                         }}
@@ -3175,8 +2622,9 @@ export function SellerPanel({
                       <input
                         type="text"
                         dir="ltr"
+                        maxLength={INPUT_LIMITS.title}
                         value={titleEn}
-                        onChange={(e) => setTitleEn(e.target.value)}
+                        onChange={(e) => setTitleEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.title))}
                         onBlur={() => {
                           if (titleEn && !titleFa) handleTranslateField(titleEn, 'fa', setTitleFa);
                         }}
@@ -3193,8 +2641,9 @@ export function SellerPanel({
                         {isFa ? 'توضیحات (فارسی - اختیاری)' : 'Description (Persian)'}
                       </label>
                       <textarea
+                        maxLength={INPUT_LIMITS.description}
                         value={descFa}
-                        onChange={(e) => setDescFa(e.target.value)}
+                        onChange={(e) => setDescFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.description, { multiline: true }))}
                         onBlur={() => {
                           if (descFa && !descEn) handleTranslateField(descFa, 'en', setDescEn);
                         }}
@@ -3208,8 +2657,9 @@ export function SellerPanel({
                       </label>
                       <textarea
                         dir="ltr"
+                        maxLength={INPUT_LIMITS.description}
                         value={descEn}
-                        onChange={(e) => setDescEn(e.target.value)}
+                        onChange={(e) => setDescEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.description, { multiline: true }))}
                         onBlur={() => {
                           if (descEn && !descFa) handleTranslateField(descEn, 'fa', setDescFa);
                         }}
@@ -3283,8 +2733,9 @@ export function SellerPanel({
                           </span>
                           <input
                             type="text"
+                            maxLength={INPUT_LIMITS.shortLabel}
                             value={singleUnitLabelFa}
-                            onChange={(e) => setSingleUnitLabelFa(e.target.value)}
+                            onChange={(e) => setSingleUnitLabelFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
                             placeholder={singleCatRules.unitLabelFa}
                             className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
                           />
@@ -3296,8 +2747,9 @@ export function SellerPanel({
                           <input
                             type="text"
                             dir="ltr"
+                            maxLength={INPUT_LIMITS.shortLabel}
                             value={singleUnitLabelEn}
-                            onChange={(e) => setSingleUnitLabelEn(e.target.value)}
+                            onChange={(e) => setSingleUnitLabelEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
                             placeholder={singleCatRules.unitLabelEn}
                             className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
                           />
@@ -3373,12 +2825,14 @@ export function SellerPanel({
                                 </span>
                                 <input
                                   type="text"
+                                  maxLength={INPUT_LIMITS.shortLabel}
                                   value={variant.label}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const cleanLabel = sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel);
                                     setSingleSizeVariants((prev) =>
-                                      prev.map((row, i) => (i === idx ? { ...row, label: e.target.value } : row))
-                                    )
-                                  }
+                                      prev.map((row, i) => (i === idx ? { ...row, label: cleanLabel } : row))
+                                    );
+                                  }}
                                   placeholder={isFa ? 'مثلاً ۶ متری (۲×۳)' : 'e.g. 2x3m'}
                                   className="w-full min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-xs text-[#25332d]"
                                 />
@@ -3752,9 +3206,10 @@ export function SellerPanel({
                           <div className="flex flex-wrap gap-2">
                             <input
                               type="text"
+                              maxLength={INPUT_LIMITS.tag}
                               value={bulkSharedTagInput}
                               disabled={submitting}
-                              onChange={(e) => setBulkSharedTagInput(e.target.value)}
+                              onChange={(e) => setBulkSharedTagInput(sanitizeTypedInput(e.target.value, INPUT_LIMITS.tag))}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                   e.preventDefault();
@@ -4053,9 +3508,12 @@ export function SellerPanel({
                                         </div>
                                         <input
                                           type="text"
+                                          maxLength={INPUT_LIMITS.title}
                                           value={row.titleFa}
                                           disabled={lockRowInputs}
-                                          onChange={(e) => updateBulkRow(row.id, { titleFa: e.target.value })}
+                                          onChange={(e) =>
+                                            updateBulkRow(row.id, { titleFa: sanitizeTypedInput(e.target.value, INPUT_LIMITS.title) })
+                                          }
                                           placeholder={isFa ? 'مثال: طرح مدرن شماره ۱' : 'Persian product title'}
                                           className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-white px-3 py-1.5 text-xs text-[#25332d] disabled:opacity-65"
                                         />
@@ -4078,9 +3536,12 @@ export function SellerPanel({
                                         <input
                                           type="text"
                                           dir="ltr"
+                                          maxLength={INPUT_LIMITS.title}
                                           value={row.titleEn}
                                           disabled={lockRowInputs}
-                                          onChange={(e) => updateBulkRow(row.id, { titleEn: e.target.value })}
+                                          onChange={(e) =>
+                                            updateBulkRow(row.id, { titleEn: sanitizeTypedInput(e.target.value, INPUT_LIMITS.title) })
+                                          }
                                           placeholder="e.g. Modern Design 1"
                                           className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-white px-3 py-1.5 text-xs text-[#25332d] disabled:opacity-65"
                                         />
@@ -4089,9 +3550,14 @@ export function SellerPanel({
 
                                     <input
                                       type="text"
+                                      maxLength={INPUT_LIMITS.description}
                                       value={row.descriptionFa}
                                       disabled={lockRowInputs}
-                                      onChange={(e) => updateBulkRow(row.id, { descriptionFa: e.target.value })}
+                                      onChange={(e) =>
+                                        updateBulkRow(row.id, {
+                                          descriptionFa: sanitizeTypedInput(e.target.value, INPUT_LIMITS.description),
+                                        })
+                                      }
                                       placeholder={isFa ? 'توضیحات کوتاه محصول (اختیاری)' : 'Short product description (optional)'}
                                       className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-white px-3 py-1.5 text-xs text-[#25332d] disabled:opacity-65"
                                     />
@@ -4290,11 +3756,12 @@ export function SellerPanel({
                                             <div className="flex gap-1.5">
                                               <input
                                                 type="text"
+                                                maxLength={INPUT_LIMITS.tag}
                                                 value={bulkRowTagDrafts[row.id] || ''}
                                                 onChange={(e) =>
                                                   setBulkRowTagDrafts((prev) => ({
                                                     ...prev,
-                                                    [row.id]: e.target.value,
+                                                    [row.id]: sanitizeTypedInput(e.target.value, INPUT_LIMITS.tag),
                                                   }))
                                                 }
                                                 onKeyDown={(e) => {
@@ -4550,247 +4017,13 @@ export function SellerPanel({
 
           {/* SUB-TAB 2A: BRAND PROFILE (STORE NAME LOCKED FOR SELLER) */}
           {commsSubTab === 'brand' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Current Registered Profile Summary */}
-              <div className="lg:col-span-5 rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-[#eceee9] pb-3">
-                  <div className="flex items-center gap-2 text-[#304b3d]">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span className="text-xs font-black">{isFa ? 'کارت هویت رسمی فروشگاه' : 'Official Store Identity'}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleCopyBrandLink}
-                      className="px-2.5 py-1 rounded-lg bg-[#f7f6f2] border border-[#dce4db] text-[11px] font-bold text-[#25332d] hover:bg-[#edf2eb] flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedBrandUrl ? <Check className="w-3 h-3 text-[#285e3c]" /> : <Copy className="w-3 h-3" />}
-                      <span>{isFa ? 'کپی لینک' : 'Copy'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (user?.uid) window.location.assign(`/store/${encodeURIComponent(user.uid)}`);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-[#304b3d] text-[11px] font-bold text-white hover:bg-[#24392e] flex items-center gap-1 cursor-pointer"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>{isFa ? 'مشاهده غرفه' : 'Visit'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3.5">
-                  <div className="h-16 min-w-[64px] max-w-[140px] px-2 rounded-xl bg-[#f7f6f2] border border-[#dce4db] flex items-center justify-center shrink-0 overflow-hidden">
-                    {user?.companyLogo ? (
-                      user.companyLogo.startsWith('data:image') || user.companyLogo.startsWith('http') ? (
-                        <img src={user.companyLogo} alt="Logo" className="max-h-full max-w-full object-contain" />
-                      ) : (
-                        <span className="text-2xl">{user.companyLogo}</span>
-                      )
-                    ) : (
-                      <Building2 className="w-7 h-7 text-[#91ad98]" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="text-sm font-black text-[#25332d] truncate">
-                        {user?.displayName || (isFa ? 'نام فروشگاه ثبت نشده' : 'Store Name Not Set')}
-                      </h4>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#304b3d] shrink-0" />
-                    </div>
-                    <div className="text-[11px] text-[#64756d] font-mono mt-0.5 truncate" dir="ltr">
-                      /{user?.displayNameEn || 'store'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#f7f6f2] border border-[#eceee9] space-y-1">
-                  <div className="text-[11px] font-bold text-[#64756d] flex items-center gap-1">
-                    <Tag className="w-3.5 h-3.5 text-[#304b3d]" />
-                    <span>{isFa ? 'شعار برند:' : 'Slogan:'}</span>
-                  </div>
-                  <p className="text-xs text-[#25332d]">
-                    {user?.companySlogan ? `«${user.companySlogan}»` : isFa ? 'شعاری ثبت نشده است.' : 'No slogan yet.'}
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#f7f6f2] border border-[#eceee9] space-y-1">
-                  <div className="text-[11px] font-bold text-[#64756d] flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5 text-[#304b3d]" />
-                    <span>{isFa ? 'معرفی فروشگاه:' : 'Description:'}</span>
-                  </div>
-                  <p className="text-xs text-[#4c5e56] leading-relaxed">
-                    {user?.companyDescription || (isFa ? 'توضیحاتی ثبت نشده است.' : 'No description yet.')}
-                  </p>
-                </div>
-              </div>
-
-              {/* Edit Form */}
-              <div className="lg:col-span-7 rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-[#eceee9] pb-3">
-                  <h3 className="text-sm font-black text-[#25332d]">
-                    {isFa ? 'ویرایش مشخصات نمایشی غرفه' : 'Edit Brand Presentation'}
-                  </h3>
-                </div>
-
-                {/* Locked Store Name Notice & Readonly Inputs */}
-                <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db] space-y-3">
-                  <div className="flex items-start gap-2 text-xs text-[#4c5e56]">
-                    <Lock className="w-4 h-4 text-[#304b3d] shrink-0 mt-0.5" />
-                    <span>
-                      {isFa
-                        ? 'نام فارسی و انگلیسی فروشگاه پس از ایجاد حساب کاربری غیرقابل تغییر توسط فروشنده است و فقط توسط مدیر کل سیستم ویرایش می‌شود.'
-                        : 'Store display name is locked after creation and can only be edited by a system administrator.'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-[#64756d] block">
-                        {isFa ? 'نام فروشگاه (فارسی - قفل‌شده)' : 'Store Name (Locked)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={user?.displayName || ''}
-                        readOnly
-                        disabled
-                        className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#eceee9] px-3 py-2 text-xs text-[#4c5e56] cursor-not-allowed"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-[#64756d] block">
-                        {isFa ? 'شناسه انگلیسی فروشگاه (قفل‌شده)' : 'English Slug (Locked)'}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={user?.displayNameEn || ''}
-                        readOnly
-                        disabled
-                        className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#eceee9] px-3 py-2 text-xs text-[#4c5e56] font-mono cursor-not-allowed"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <form onSubmit={handleSaveProfile} className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#4c5e56] block">
-                      {isFa ? 'شعار تبلیغاتی برند:' : 'Brand Slogan:'}
-                    </label>
-                    <input
-                      type="text"
-                      value={compSlogan}
-                      onChange={(e) => setCompSlogan(e.target.value)}
-                      placeholder={isFa ? 'مثال: اصالت بافت و زیبایی فضای مدرن' : 'Your brand slogan...'}
-                      className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3.5 py-2 text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d]"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-[#4c5e56]">
-                        {isFa ? 'توضیحات و معرفی غرفه:' : 'About Your Store:'}
-                      </label>
-                      <span className="text-[11px] text-[#73847b] tabular-nums">
-                        {compDesc.length} {isFa ? 'کاراکتر' : 'chars'}
-                      </span>
-                    </div>
-                    <textarea
-                      value={compDesc}
-                      onChange={(e) => setCompDesc(e.target.value)}
-                      rows={4}
-                      placeholder={isFa ? 'معرفی کوتاهی از سابقه و ویژگی محصولات غرفه خود بنویسید...' : 'Describe your store...'}
-                      className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3.5 py-2.5 text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d] resize-none leading-relaxed"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-[#4c5e56] block">
-                      {isFa ? 'لوگوی فروشگاه (تصویر یا لینک):' : 'Store Logo (Upload or URL):'}
-                    </label>
-                    <div className="flex items-center gap-2.5">
-                      <div className="h-11 min-w-[44px] max-w-[100px] px-2 rounded-xl bg-[#f7f6f2] border border-[#dce4db] flex items-center justify-center shrink-0 overflow-hidden">
-                        {compLogo ? (
-                          compLogo.startsWith('data:image') || compLogo.startsWith('http') ? (
-                            <img src={compLogo} alt="Preview" className="max-h-full max-w-full object-contain" />
-                          ) : (
-                            <span className="text-lg">{compLogo}</span>
-                          )
-                        ) : (
-                          <ImageIcon className="w-4 h-4 text-[#84958c]" />
-                        )}
-                      </div>
-
-                      <input
-                        type="text"
-                        value={compLogo}
-                        onChange={(e) => setCompLogo(e.target.value)}
-                        placeholder={isFa ? 'لینک لوگو یا ایموجی...' : 'Logo URL or emoji...'}
-                        className="flex-1 min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 py-2 text-xs text-[#25332d]"
-                      />
-
-                      <input
-                        type="file"
-                        ref={compLogoFileInputRef}
-                        onChange={handleLogoUpload}
-                        accept="image/*"
-                        className="hidden"
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => compLogoFileInputRef.current?.click()}
-                        className="min-h-10 px-3.5 py-2 rounded-xl bg-[#edf2eb] border border-[#dce4db] text-xs font-bold text-[#304b3d] hover:bg-[#dceade] flex items-center gap-1.5 shrink-0 cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4" />
-                        <span>{isFa ? 'آپلود' : 'Upload'}</span>
-                      </button>
-
-                      {compLogo && (
-                        <button
-                          type="button"
-                          onClick={() => setCompLogo('')}
-                          className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shrink-0 cursor-pointer"
-                          title={isFa ? 'حذف لوگو' : 'Remove logo'}
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#eceee9]">
-                    <button
-                      type="button"
-                      onClick={handleResetBrandForm}
-                      className="min-h-10 px-4 py-2 rounded-xl border border-[#dce4db] bg-[#f7f6f2] text-xs font-bold text-[#4c5e56] hover:text-[#25332d] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{isFa ? 'بازنشانی' : 'Reset'}</span>
-                    </button>
-
-                    <button
-                      type="submit"
-                      disabled={savingProfile}
-                      className="min-h-10 px-5 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>
-                        {savingProfile
-                          ? isFa
-                            ? 'در حال ذخیره...'
-                            : 'Saving...'
-                          : isFa
-                          ? 'ذخیره اطلاعات غرفه'
-                          : 'Save Store Profile'}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
+            <SellerStoreSettingsSection
+              isFa={isFa}
+              user={user}
+              maxImageSizeBytes={maxImageSizeBytes}
+              notifyAutoCompressIfOversized={notifyAutoCompressIfOversized}
+              updateSellerProfile={updateSellerProfile}
+            />
           )}
 
           {/* SUB-TAB 2B: SELLER CUSTOMER CHAT INBOX & ADMIN ANNOUNCEMENTS */}
@@ -5002,8 +4235,9 @@ export function SellerPanel({
                         >
                           <input
                             type="text"
+                            maxLength={INPUT_LIMITS.message}
                             value={sellerChatInput}
-                            onChange={(e) => setSellerChatInput(e.target.value)}
+                            onChange={(e) => setSellerChatInput(sanitizeTypedInput(e.target.value, INPUT_LIMITS.message))}
                             placeholder={isFa ? 'پاسخ خود به مشتری را بنویسید...' : 'Reply to customer...'}
                             className="flex-1 min-h-10 rounded-xl border border-[#dce4db] bg-white px-3.5 py-2 text-xs text-[#25332d] placeholder:text-[#84958c] focus:outline-none focus:border-[#304b3d]"
                           />
@@ -5170,10 +4404,11 @@ export function SellerPanel({
               </span>
               <input
                 type="text" inputMode="numeric"
+                maxLength={18}
                 required={!isRestockInquiry}
                 autoFocus
                 value={formatPriceInput(restockPriceDraft)}
-                onChange={(e) => setRestockPriceDraft(priceDigits(e.target.value))}
+                onChange={(e) => setRestockPriceDraft(priceDigits(e.target.value).slice(0, 14))}
                 placeholder={isFa ? 'مثلاً ۲۵۰۰۰۰۰۰' : 'e.g. 25000000'}
                 className="w-full min-h-11 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3.5 text-sm font-bold text-[#25332d] tabular-nums focus:outline-none focus:border-[#304b3d]"
               />
@@ -5243,7 +4478,8 @@ export function SellerPanel({
                     type="button"
                     disabled={!canPrev}
                     onClick={() => canPrev && setBulkPreviewRowId(bulkRows[previewIdx - 1].id)}
-                    className="p-2 rounded-xl border border-[#dce4db] bg-white text-[#25332d] hover:bg-[#edf2eb] disabled:opacity-35 cursor-pointer"
+                    className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-xl border border-[#dce4db] bg-white text-[#25332d] hover:bg-[#edf2eb] disabled:opacity-35 cursor-pointer"
+                    aria-label={isFa ? 'تصویر قبلی' : 'Previous image'}
                     title={isFa ? 'تصویر قبلی' : 'Previous'}
                   >
                     {isFa ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
@@ -5252,7 +4488,8 @@ export function SellerPanel({
                     type="button"
                     disabled={!canNext}
                     onClick={() => canNext && setBulkPreviewRowId(bulkRows[previewIdx + 1].id)}
-                    className="p-2 rounded-xl border border-[#dce4db] bg-white text-[#25332d] hover:bg-[#edf2eb] disabled:opacity-35 cursor-pointer"
+                    className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-xl border border-[#dce4db] bg-white text-[#25332d] hover:bg-[#edf2eb] disabled:opacity-35 cursor-pointer"
+                    aria-label={isFa ? 'تصویر بعدی' : 'Next image'}
                     title={isFa ? 'تصویر بعدی' : 'Next'}
                   >
                     {isFa ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -5260,7 +4497,8 @@ export function SellerPanel({
                   <button
                     type="button"
                     onClick={() => setBulkPreviewRowId(null)}
-                    className="p-2 rounded-xl border border-[#dce4db] bg-white text-[#4c5e56] hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                    className="min-h-10 min-w-10 flex items-center justify-center p-2 rounded-xl border border-[#dce4db] bg-white text-[#4c5e56] hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                    aria-label={isFa ? 'بستن پیش‌نمایش تصویر' : 'Close image preview'}
                     title={isFa ? 'بستن' : 'Close'}
                   >
                     <X className="w-4 h-4" />

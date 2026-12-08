@@ -48,6 +48,7 @@ import {
 import { resolveEffectiveDiscount } from '../utils/discount';
 import { calculateCouponDiscount } from '../utils/coupon';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../utils/inputSanitizer';
 
 function createOrderRequestKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -535,6 +536,18 @@ export default function CartPage({
         message: isFa ? 'برای ثبت آدرس و نهایی‌سازی سفارش باید وارد حساب خود شوید.' : 'Please sign in first.',
       });
       openAuthModal?.();
+      return;
+    }
+
+    if (
+      hasDisruptivePattern(recipientName) ||
+      hasDisruptivePattern(city) ||
+      hasDisruptivePattern(address)
+    ) {
+      showAppToast({
+        type: 'warning',
+        title: isFa ? 'کاراکترهای غیرمجاز در فرم آدرس' : 'Invalid characters in checkout address',
+      });
       return;
     }
 
@@ -1060,6 +1073,69 @@ export default function CartPage({
           </div>
         ) : (
           <div className="space-y-6">
+            {/* Persistent Cart-to-Checkout Progress Stepper */}
+            <nav
+              aria-label={isFa ? 'مراحل تکمیل خرید' : 'Shopping & checkout progress'}
+              className="rounded-2xl border border-[#dce4db] bg-white p-3 sm:p-4 shadow-xs"
+            >
+              <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {([
+                  {
+                    key: 'cart',
+                    num: isFa ? '۱' : '1',
+                    label: isFa ? 'بررسی سبد خرید' : 'Cart Review',
+                    active: !showCheckout,
+                    done: showCheckout,
+                  },
+                  {
+                    key: 'address',
+                    num: isFa ? '۲' : '2',
+                    label: isFa ? 'مشخصات و آدرس' : 'Address',
+                    active: showCheckout && checkoutStep === 'address',
+                    done: showCheckout && checkoutStep !== 'address',
+                  },
+                  {
+                    key: 'payment',
+                    num: isFa ? '۳' : '3',
+                    label: isFa ? 'شیوه پرداخت' : 'Payment',
+                    active: showCheckout && checkoutStep === 'payment',
+                    done: showCheckout && checkoutStep === 'invoice',
+                  },
+                  {
+                    key: 'invoice',
+                    num: isFa ? '۴' : '4',
+                    label: isFa ? 'فاکتور نهایی' : 'Invoice',
+                    active: false,
+                    done: showCheckout && checkoutStep === 'invoice',
+                  },
+                ] as const).map((step) => (
+                  <li
+                    key={step.key}
+                    className={`flex items-center gap-2 rounded-xl px-3 py-2 transition ${
+                      step.active
+                        ? 'bg-[#304b3d] text-white font-black shadow-xs'
+                        : step.done
+                        ? 'bg-emerald-50 text-emerald-800 font-bold border border-emerald-200'
+                        : 'bg-[#f8faf7] text-[#6d7f74] font-semibold'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black tabular-nums ${
+                        step.active
+                          ? 'bg-white text-[#304b3d]'
+                          : step.done
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#e3e9e1] text-[#52655a]'
+                      }`}
+                    >
+                      {step.done ? '✓' : step.num}
+                    </span>
+                    <span className="truncate">{step.label}</span>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+
             {/* Interactive Question Banner: Final Selection & Premade Decor Reuse (max 5 items) */}
             <section className="rounded-3xl border border-[#cde0d3] bg-white p-5 sm:p-6 shadow-sm space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1660,14 +1736,19 @@ export default function CartPage({
                           <div className="flex gap-1.5">
                             <input
                               type="text"
+                              maxLength={INPUT_LIMITS.couponCode}
                               value={couponInput}
                               onChange={(e) => {
-                                setCouponInput(e.target.value.toUpperCase());
+                                setCouponInput(
+                                  sanitizeTypedInput(e.target.value, INPUT_LIMITS.couponCode)
+                                    .replace(/\s+/g, '')
+                                    .toUpperCase()
+                                );
                                 if (couponError) setCouponError('');
                               }}
                               placeholder={isFa ? 'کد تخفیف را وارد کنید...' : 'Enter coupon code...'}
                               dir="ltr"
-                              className="flex-1 min-h-10 rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 text-xs font-mono uppercase outline-none focus:border-[#304b3d]"
+                              className="flex-1 min-h-10 rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 text-xs font-mono uppercase outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
                             />
                             <button
                               type="button"
@@ -1858,11 +1939,11 @@ export default function CartPage({
                   </h2>
                   <p className="text-[11px] text-[#78877e]">
                     {checkoutStep === 'address' &&
-                      (isFa ? 'مرحله ۱ از ۲: مشخصات تحویل‌گیرنده و آدرس' : 'Step 1 of 2: Shipping details')}
+                      (isFa ? 'مرحله ۱ از ۳: مشخصات تحویل‌گیرنده و آدرس' : 'Step 1 of 3: Shipping details')}
                     {checkoutStep === 'payment' &&
-                      (isFa ? 'مرحله ۲ از ۲: شیوه پرداخت و تسویه' : 'Step 2 of 2: Payment method')}
+                      (isFa ? 'مرحله ۲ از ۳: شیوه پرداخت و تسویه' : 'Step 2 of 3: Payment method')}
                     {checkoutStep === 'invoice' &&
-                      (isFa ? 'سفارش با موفقیت ثبت شد' : 'Order successfully placed')}
+                      (isFa ? 'مرحله ۳ از ۳: سفارش با موفقیت ثبت شد' : 'Step 3 of 3: Order placed')}
                   </p>
                 </div>
               </div>
@@ -1870,10 +1951,49 @@ export default function CartPage({
               <button
                 type="button"
                 onClick={() => setShowCheckout(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 transition cursor-pointer"
+                aria-label={isFa ? 'بستن' : 'Close'}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 transition cursor-pointer"
               >
                 <X size={16} />
               </button>
+            </div>
+
+            {/* 3-Step Visual Checkout Stepper Bar */}
+            <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-[#e3e9e1] bg-[#f8faf7] p-2.5 text-[11px]" aria-label={isFa ? 'مراحل تسویه‌حساب' : 'Checkout progress'}>
+              {([
+                { id: 'address', num: isFa ? '۱' : '1', label: isFa ? 'مشخصات و آدرس' : 'Address' },
+                { id: 'payment', num: isFa ? '۲' : '2', label: isFa ? 'شیوه پرداخت' : 'Payment' },
+                { id: 'invoice', num: isFa ? '۳' : '3', label: isFa ? 'فاکتور نهایی' : 'Invoice' },
+              ] as const).map((step, idx) => {
+                const currentIdx = checkoutStep === 'address' ? 0 : checkoutStep === 'payment' ? 1 : 2;
+                const isDone = idx < currentIdx || (checkoutStep === 'invoice' && idx === 2);
+                const isActive = idx === currentIdx && checkoutStep !== 'invoice';
+                return (
+                  <div
+                    key={step.id}
+                    className={`flex items-center gap-2 rounded-xl px-2.5 py-2 transition ${
+                      isActive
+                        ? 'bg-[#304b3d] text-white font-black shadow-xs'
+                        : isDone
+                        ? 'bg-emerald-50 text-emerald-800 font-bold border border-emerald-200'
+                        : 'text-[#84958c] font-semibold'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black tabular-nums ${
+                        isActive
+                          ? 'bg-white text-[#304b3d]'
+                          : isDone
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#e5ebe4] text-[#64756d]'
+                      }`}
+                    >
+                      {isDone ? '✓' : step.num}
+                    </span>
+                    <span className="truncate">{step.label}</span>
+                  </div>
+                );
+              })}
             </div>
 
             {checkoutStep === 'address' && (
@@ -1952,10 +2072,11 @@ export default function CartPage({
                       <input
                         type="text"
                         required
+                        maxLength={INPUT_LIMITS.name}
                         value={recipientName}
-                        onChange={(e) => setRecipientName(e.target.value)}
+                        onChange={(e) => setRecipientName(sanitizeTypedInput(e.target.value, INPUT_LIMITS.name))}
                         placeholder={isFa ? 'مثال: علی احمدی' : 'e.g. Ali Ahmadi'}
-                        className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#708f7c] transition"
+                        className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition"
                       />
                     </div>
                   </div>
@@ -1969,10 +2090,11 @@ export default function CartPage({
                       <input
                         type="tel"
                         required
+                        maxLength={INPUT_LIMITS.phone}
                         value={recipientPhone}
-                        onChange={(e) => setRecipientPhone(e.target.value)}
+                        onChange={(e) => setRecipientPhone(sanitizeTypedInput(e.target.value, INPUT_LIMITS.phone))}
                         placeholder={isFa ? '۰۹۱۲۳۴۵۶۷۸۹' : '09123456789'}
-                        className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#708f7c] transition tabular-nums"
+                        className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition tabular-nums"
                       />
                     </div>
                   </div>
@@ -1986,7 +2108,7 @@ export default function CartPage({
                     <select
                       value={province}
                       onChange={(e) => setProvince(e.target.value)}
-                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#708f7c] transition"
+                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition"
                     >
                       <option value="تهران">تهران</option>
                       <option value="اصفهان">اصفهان</option>
@@ -2009,10 +2131,11 @@ export default function CartPage({
                     <input
                       type="text"
                       required
+                      maxLength={INPUT_LIMITS.city}
                       value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                      onChange={(e) => setCity(sanitizeTypedInput(e.target.value, INPUT_LIMITS.city))}
                       placeholder={isFa ? 'مثال: تهران' : 'City name'}
-                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#708f7c] transition"
+                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition"
                     />
                   </div>
                 </div>
@@ -2026,10 +2149,13 @@ export default function CartPage({
                     <textarea
                       rows={2}
                       required
+                      maxLength={INPUT_LIMITS.address}
                       value={address}
-                      onChange={(e) => setAddress(e.target.value)}
+                      onChange={(e) =>
+                        setAddress(sanitizeTypedInput(e.target.value, INPUT_LIMITS.address, { multiline: true }))
+                      }
                       placeholder={isFa ? 'حداقل ۱۲ کاراکتر شامل خیابان، کوچه، پلاک و واحد...' : 'Street address, building, unit...'}
-                      className="w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#708f7c] transition"
+                      className="w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f8faf7] py-2.5 ps-9 pe-3 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition"
                     />
                   </div>
                 </div>
@@ -2042,11 +2168,11 @@ export default function CartPage({
                     <input
                       type="text"
                       required
-                      maxLength={10}
+                      maxLength={INPUT_LIMITS.postalCode}
                       value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value)}
+                      onChange={(e) => setPostalCode(sanitizeTypedInput(e.target.value, INPUT_LIMITS.postalCode))}
                       placeholder={isFa ? 'مثلاً ۱۴۱۵۵۶۳۱۱۱' : '10-digit code'}
-                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#708f7c] transition tabular-nums"
+                      className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-2.5 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition tabular-nums"
                     />
                   </div>
 
@@ -2181,10 +2307,11 @@ export default function CartPage({
                         <input
                           type="text"
                           required
+                          maxLength={64}
                           value={receiptNumber}
-                          onChange={(e) => setReceiptNumber(e.target.value)}
+                          onChange={(e) => setReceiptNumber(sanitizeTypedInput(e.target.value, 64))}
                           placeholder={isFa ? 'شماره پیگیری / ارجاع الزامی (حداقل ۴ کاراکتر)...' : 'Required receipt reference number...'}
-                          className="mt-3 w-full rounded-xl border border-[#dfe7dc] bg-white p-2.5 text-xs outline-none focus:border-[#708f7c] tabular-nums"
+                          className="mt-3 w-full rounded-xl border border-[#dfe7dc] bg-white p-2.5 text-xs outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 tabular-nums"
                         />
                       )}
                     </div>

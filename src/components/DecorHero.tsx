@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Category } from '../types';
 import { useCatalog } from '../contexts/AuthContext';
 import {
@@ -20,23 +20,23 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
   const slides = activeHeroSlides.length > 0 ? activeHeroSlides : DEFAULT_HERO_SLIDES;
 
   const [active, setActive] = useState(0);
-  const [paused, setPaused] = useState(false);
   const [interacting, setInteracting] = useState(false);
   const reducedMotion = useReducedMotion();
 
   const safeActive = slides.length > 0 ? active % slides.length : 0;
 
   useEffect(() => {
-    if (paused || interacting || reducedMotion || slides.length <= 1) return;
+    if (interacting || reducedMotion || slides.length <= 1) return;
     const timer = window.setInterval(
       () => setActive(current => (current + 1) % slides.length),
       7000
     );
     return () => window.clearInterval(timer);
-  }, [paused, interacting, reducedMotion, slides.length]);
+  }, [interacting, reducedMotion, slides.length]);
 
   const slide = slides[safeActive] || DEFAULT_HERO_SLIDES[0];
   const slideImageSrc = resolveHeroSlideImage(slide.imageUrl);
+  const showCtaButton = slide.actionEnabled !== false && Boolean((slide.actionLabel || 'مشاهده').trim());
   const move = (direction: number) =>
     setActive(current => (current + direction + slides.length) % slides.length);
 
@@ -102,7 +102,7 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
             sizes="100vw"
             onError={() =>
               console.warn('[NPV image] Poster failed to load', {
-                slide: slide.label || slide.title,
+                slide: slide.title,
                 source: slideImageSrc,
               })
             }
@@ -127,12 +127,7 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
             transition={{ duration: reducedMotion ? 0 : 0.3 }}
             className="max-w-xl"
           >
-            {slide.label && (
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold backdrop-blur">
-                <Sparkles size={14} aria-hidden="true" /> {slide.label}
-              </span>
-            )}
-            <h1 className="mt-5 max-w-lg text-3xl font-black leading-[1.6] sm:text-4xl">
+            <h1 className="max-w-lg text-3xl font-black leading-[1.6] sm:text-4xl">
               {slide.title}
             </h1>
             {slide.description && (
@@ -140,24 +135,26 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
                 {slide.description}
               </p>
             )}
-            {slide.targetType === 'category' &&
-            (!slide.targetValue || slide.targetValue === 'categories' || slide.targetValue === '#categories') ? (
-              <a
-                href="#categories"
-                className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] hover:bg-[#e5ede5]"
-              >
-                {slide.actionLabel || 'مشاهده'}
-                <ArrowLeft size={16} aria-hidden="true" />
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSlideAction}
-                className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] hover:bg-[#e5ede5] cursor-pointer"
-              >
-                {slide.actionLabel || 'مشاهده'}
-                <ArrowLeft size={16} aria-hidden="true" />
-              </button>
+            {showCtaButton && (
+              slide.targetType === 'category' &&
+              (!slide.targetValue || slide.targetValue === 'categories' || slide.targetValue === '#categories') ? (
+                <a
+                  href="#categories"
+                  className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] transition-opacity hover:bg-[#e5ede5]"
+                >
+                  {slide.actionLabel || 'مشاهده'}
+                  <ArrowLeft size={16} aria-hidden="true" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSlideAction}
+                  className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-xs font-bold text-[#263c35] transition-opacity hover:bg-[#e5ede5] cursor-pointer"
+                >
+                  {slide.actionLabel || 'مشاهده'}
+                  <ArrowLeft size={16} aria-hidden="true" />
+                </button>
+              )
             )}
           </motion.div>
         </AnimatePresence>
@@ -171,7 +168,7 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
                 type="button"
                 key={item.id}
                 onClick={() => setActive(index)}
-                aria-label={`نمایش اسلاید ${index + 1}: ${item.label || item.title}`}
+                aria-label={`نمایش اسلاید ${index + 1}: ${item.title}`}
                 aria-current={index === safeActive ? 'true' : undefined}
                 className={`h-2 rounded-full transition-all cursor-pointer ${
                   index === safeActive ? 'w-8 bg-white' : 'w-2 bg-white/45 hover:bg-white/75'
@@ -180,14 +177,6 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPaused(value => !value)}
-              aria-label={paused ? 'پخش خودکار اسلایدر' : 'توقف پخش خودکار اسلایدر'}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/15 text-white hover:bg-white/20 cursor-pointer"
-            >
-              {paused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
-            </button>
             <button
               type="button"
               onClick={() => move(-1)}
@@ -210,4 +199,3 @@ export default function DecorHero({ onSelectCategory, onOpenStudio }: DecorHeroP
     </section>
   );
 }
-

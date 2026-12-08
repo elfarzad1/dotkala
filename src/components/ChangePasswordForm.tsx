@@ -213,12 +213,13 @@ export default function ChangePasswordForm({ language, onSuccess }: ChangePasswo
                     <Lock className={`absolute top-3 ${isFa ? 'right-3' : 'left-3'} w-4 h-4 text-[#6d7e75]`} />
                     <input
                       type={showPasswords ? 'text' : 'password'}
+                      maxLength={128}
                       value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      onChange={(e) => setCurrentPassword(e.target.value.slice(0, 128))}
                       placeholder="••••••••••••"
                       dir="ltr"
                       required
-                      className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-9' : 'pl-9 pr-9'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d]`}
+                      className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-9' : 'pl-9 pr-9'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                     />
                     <button
                       type="button"
@@ -310,12 +311,13 @@ export default function ChangePasswordForm({ language, onSuccess }: ChangePasswo
                   <input
                     type={showPasswords ? 'text' : 'password'}
                     minLength={8}
+                    maxLength={128}
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
+                    onChange={(e) => setNewPassword(e.target.value.slice(0, 128))}
                     placeholder="••••••••"
                     dir="ltr"
                     required
-                    className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-9' : 'pl-9 pr-9'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d]`}
+                    className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-9' : 'pl-9 pr-9'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                   />
                   <button
                     type="button"
@@ -337,12 +339,13 @@ export default function ChangePasswordForm({ language, onSuccess }: ChangePasswo
                   <input
                     type={showPasswords ? 'text' : 'password'}
                     minLength={8}
+                    maxLength={128}
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onChange={(e) => setConfirmPassword(e.target.value.slice(0, 128))}
                     placeholder="••••••••"
                     dir="ltr"
                     required
-                    className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d]`}
+                    className={`w-full bg-white border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                   />
                 </div>
               </div>

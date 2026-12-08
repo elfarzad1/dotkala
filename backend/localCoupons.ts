@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { localSessionToken } from './localAuthRoutes';
 import { resolveLocalSession } from './localAuth';
 import { logError, logWarn, resolveClientIp, sendErrorResponse } from './logger';
+import { INPUT_LIMITS, sanitizePlainText } from './inputValidation';
 import {
   calculateCouponDiscount,
   isValidCouponCodeFormat,
@@ -148,6 +149,11 @@ export function localCouponsRouter(pool: Pool) {
       return res.status(400).json({ error: 'تاریخ پایان اعتبار باید بعد از تاریخ شروع باشد.' });
     }
 
+    const titleCheck = sanitizePlainText(title ?? '', INPUT_LIMITS.title);
+    if (!titleCheck.ok) {
+      return res.status(400).json({ error: titleCheck.reason || 'عنوان کد تخفیف معتبر نیست.' });
+    }
+
     try {
       const actor = await resolveLocalSession(pool, localSessionToken(req));
       if (!actor) return res.sendStatus(401);
@@ -162,7 +168,7 @@ export function localCouponsRouter(pool: Pool) {
         [
           crypto.randomUUID(),
           normalizedCode,
-          typeof title === 'string' && title.trim() ? title.trim().slice(0, 140) : null,
+          titleCheck.value || null,
           discountType,
           parsedValue,
           parsedMaxCap,
@@ -197,12 +203,14 @@ export function localCouponsRouter(pool: Pool) {
       const current = currentRes.rows[0];
 
       const body = req.body || {};
-      const nextTitle =
-        body.title !== undefined
-          ? typeof body.title === 'string' && body.title.trim()
-            ? body.title.trim().slice(0, 140)
-            : null
-          : current.title;
+      let nextTitle = current.title;
+      if (body.title !== undefined) {
+        const titleCheck = sanitizePlainText(body.title ?? '', INPUT_LIMITS.title);
+        if (!titleCheck.ok) {
+          return res.status(400).json({ error: titleCheck.reason || 'عنوان کد تخفیف معتبر نیست.' });
+        }
+        nextTitle = titleCheck.value || null;
+      }
       const nextType: CouponDiscountType =
         body.discountType !== undefined
           ? body.discountType === 'fixed'

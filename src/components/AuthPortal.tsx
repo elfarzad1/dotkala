@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth, useCatalog } from '../contexts/AuthContext';
 import { localAuthMode } from '../lib/localAuth';
 import ChangePasswordForm from './ChangePasswordForm';
 import AccountEmailForm from './AccountEmailForm';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../utils/inputSanitizer';
 import {
   User,
   Mail,
@@ -51,6 +52,8 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
     verifyPasswordRecovery,
     signOut,
   } = useAuth();
+  const { siteSettings } = useCatalog();
+  const brandName = (language === 'fa' ? siteSettings.brandNameFa : siteSettings.brandNameEn) || 'dotVisionX';
   const [authMethod, setAuthMethod] = useState<'phone' | 'email'>(
     ENABLE_MOBILE_OTP_LOGIN ? 'phone' : 'email'
   );
@@ -240,7 +243,16 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
         if (!displayName.trim()) {
           throw new Error(isFa ? 'نام و نام خانوادگی اجباری است' : 'Display name is required');
         }
-        const regResult = await signUp(email, password, displayName.trim(), 'visitor', true);
+        if (hasDisruptivePattern(displayName) || hasDisruptivePattern(email)) {
+          throw new Error(isFa ? 'کاراکترهای غیرمجاز در فرم ثبت‌نام وجود دارد.' : 'Invalid characters detected in registration fields.');
+        }
+        const regResult = await signUp(
+          sanitizeTypedInput(email, INPUT_LIMITS.email),
+          password,
+          sanitizeTypedInput(displayName, INPUT_LIMITS.name).trim(),
+          'visitor',
+          true
+        );
         if (regResult.requiresEmailVerification) {
           setActivationEmail(regResult.email || email.trim().toLowerCase());
           setActivationMaskedEmail(regResult.maskedEmail || email.trim().toLowerCase());
@@ -490,8 +502,8 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
         <div className="text-center space-y-1.5 mb-5 pt-1">
           <div className="mx-auto mb-2.5 flex h-14 w-14 items-center justify-center rounded-2xl bg-white border border-[#dce4db] p-1 shadow-sm">
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={resolveSiteBrandLogo(siteSettings)}
+              alt={brandName}
               referrerPolicy="no-referrer"
               className="h-full w-full rounded-xl object-cover"
             />
@@ -507,7 +519,7 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
               ? (isFa ? 'تایید ایمیل و فعال‌سازی حساب' : 'Activate Your Account')
               : isSignUp
               ? (isFa ? 'ساخت حساب کاربری جدید' : 'Create New Account')
-              : (isFa ? 'ورود به حساب کاربری' : 'Sign In to dotVisionX')}
+              : (isFa ? 'ورود به حساب کاربری' : `Sign In to ${brandName}`)}
           </h2>
           <p className="text-xs text-[#5d6c64] leading-relaxed">
             {user
@@ -753,8 +765,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                         type="tel"
                         inputMode="tel"
                         dir="ltr"
+                        maxLength={INPUT_LIMITS.phone}
                         value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
+                        onChange={(e) => setPhoneInput(sanitizeTypedInput(e.target.value, INPUT_LIMITS.phone))}
                         placeholder="09123456789"
                         className={`w-full bg-white border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm font-mono text-[#25332d] placeholder:text-slate-400 focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition-all`}
                         required
@@ -829,10 +842,11 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                         <User className={`absolute top-3.5 ${isFa ? 'right-3' : 'left-3'} w-4 h-4 text-[#6d7e75]`} />
                         <input
                           type="text"
+                          maxLength={INPUT_LIMITS.name}
                           value={otpDisplayName}
-                          onChange={(e) => setOtpDisplayName(e.target.value)}
+                          onChange={(e) => setOtpDisplayName(sanitizeTypedInput(e.target.value, INPUT_LIMITS.name))}
                           placeholder={isFa ? 'علی رضایی (برای ورودهای بعدی ذخیره می‌شود)' : 'Full Name (saved for future logins)'}
-                          className={`w-full bg-white border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4 text-right' : 'pl-9 pr-4 text-left'} text-sm text-[#25332d] placeholder:text-slate-400 focus:outline-none focus:border-[#304b3d]`}
+                          className={`w-full bg-white border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4 text-right' : 'pl-9 pr-4 text-left'} text-sm text-[#25332d] placeholder:text-slate-400 focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                         />
                       </div>
                     </div>
@@ -972,11 +986,12 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                           <Mail className={`absolute top-3.5 ${isFa ? 'right-3' : 'left-3'} w-4 h-4 text-[#6d7e75]`} />
                           <input
                             type="email"
+                            maxLength={INPUT_LIMITS.email}
                             value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            onChange={(e) => setEmail(sanitizeTypedInput(e.target.value, INPUT_LIMITS.email))}
                             placeholder="user@gmail.com"
                             dir="ltr"
-                            className={`w-full bg-white border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm text-[#25332d] placeholder:text-slate-400 focus:outline-none focus:border-[#304b3d]`}
+                            className={`w-full bg-white border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm text-[#25332d] placeholder:text-slate-400 focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                             required
                           />
                         </div>
@@ -1080,8 +1095,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                           <input
                             type={showRecoveryPassword ? 'text' : 'password'}
                             minLength={8}
+                            maxLength={128}
                             value={recoveryNewPassword}
-                            onChange={(e) => setRecoveryNewPassword(e.target.value)}
+                            onChange={(e) => setRecoveryNewPassword(e.target.value.slice(0, 128))}
                             placeholder="••••••••"
                             dir="ltr"
                             className="w-full bg-white border border-[#dce4db] rounded-xl py-2.5 pr-10 pl-10 text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
@@ -1107,8 +1123,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                           <input
                             type={showRecoveryPassword ? 'text' : 'password'}
                             minLength={8}
+                            maxLength={128}
                             value={recoveryConfirmPassword}
-                            onChange={(e) => setRecoveryConfirmPassword(e.target.value)}
+                            onChange={(e) => setRecoveryConfirmPassword(e.target.value.slice(0, 128))}
                             placeholder="••••••••"
                             dir="ltr"
                             className="w-full bg-white border border-[#dce4db] rounded-xl py-2.5 pr-10 pl-10 text-sm text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
@@ -1261,8 +1278,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                             <input
                               type="text"
                               autoComplete="name"
+                              maxLength={INPUT_LIMITS.name}
                               value={displayName}
-                              onChange={(e) => setDisplayName(e.target.value)}
+                              onChange={(e) => setDisplayName(sanitizeTypedInput(e.target.value, INPUT_LIMITS.name))}
                               placeholder={isFa ? 'علی رضایی' : 'John Doe'}
                               className={`w-full bg-[#fafaf8] border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4 text-right' : 'pl-9 pr-4 text-left'} text-sm text-[#25332d] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition-all`}
                             />
@@ -1288,8 +1306,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                             type="text"
                             inputMode="email"
                             autoComplete="email"
+                            maxLength={INPUT_LIMITS.email}
                             value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            onChange={(e) => setEmail(sanitizeTypedInput(e.target.value, INPUT_LIMITS.email))}
                             placeholder="user@dotvisionx.com"
                             dir="ltr"
                             className={`w-full bg-[#fafaf8] border border-[#dce4db] rounded-xl py-2.5 ${isFa ? 'pr-9 pl-4' : 'pl-9 pr-4'} text-sm text-[#25332d] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition-all`}
@@ -1327,8 +1346,9 @@ export default function AuthPortal({ onClose, language, noticeMessage }: AuthPor
                             type={showPassword ? 'text' : 'password'}
                             autoComplete={isSignUp ? 'new-password' : 'current-password'}
                             minLength={localAuthMode && isSignUp ? 8 : undefined}
+                            maxLength={128}
                             value={password}
-                            onChange={(e) => setPassword(e.target.value)}
+                            onChange={(e) => setPassword(e.target.value.slice(0, 128))}
                             placeholder="••••••••"
                             dir="ltr"
                             className="w-full bg-[#fafaf8] border border-[#dce4db] rounded-xl py-2.5 pr-10 pl-10 text-sm text-[#25332d] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 transition-all"

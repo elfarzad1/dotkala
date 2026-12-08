@@ -4,8 +4,31 @@ import { localSessionToken } from './localAuthRoutes';
 import { resolveLocalSession } from './localAuth';
 import { logError, sendErrorResponse } from './logger';
 import { invalidatePublicBootstrapCache } from './bootstrapCache';
+import { INPUT_LIMITS, sanitizePlainText, validateSafeUrl } from './inputValidation';
 
-const columns = ['id', 'slug', 'name_fa', 'name_en', 'description_fa', 'description_en', 'base_type', 'filters_config', 'hashtags', 'materials_config', 'cover_image', 'sort_order', 'is_active', 'price_inquiry_only', 'show_last_price_on_inquiry', 'unit_label_fa', 'unit_label_en', 'max_order_qty', 'has_size_variants', 'created_at'] as const;
+const columns = [
+  'id',
+  'slug',
+  'slug_aliases',
+  'name_fa',
+  'name_en',
+  'description_fa',
+  'description_en',
+  'base_type',
+  'filters_config',
+  'hashtags',
+  'materials_config',
+  'cover_image',
+  'sort_order',
+  'is_active',
+  'price_inquiry_only',
+  'show_last_price_on_inquiry',
+  'unit_label_fa',
+  'unit_label_en',
+  'max_order_qty',
+  'has_size_variants',
+  'created_at',
+] as const;
 const bases = ['rug', 'table-rug', 'floor-covering', 'wall-covering'];
 const filters = ['color', 'material', 'weave', 'size', 'price', 'collection', 'hashtags'];
 
@@ -56,34 +79,75 @@ export function localCategoriesRouter(pool: Pool) {
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(cleanSlug)) {
       return res.status(400).json({ error: 'شناسه آدرس (Slug) باید فقط شامل حروف کوچک انگلیسی، عدد و خط تیره باشد.' });
     }
-    const normalizedCategory = {
+
+    const nameFaRes = sanitizePlainText(category.name_fa, INPUT_LIMITS.title);
+    const nameEnRes = sanitizePlainText(category.name_en, INPUT_LIMITS.title);
+    const descFaRes = sanitizePlainText(category.description_fa ?? '', INPUT_LIMITS.description, { multiline: true });
+    const descEnRes = sanitizePlainText(category.description_en ?? '', INPUT_LIMITS.description, { multiline: true });
+    const unitFaRes = sanitizePlainText(category.unit_label_fa ?? '', INPUT_LIMITS.shortLabel);
+    const unitEnRes = sanitizePlainText(category.unit_label_en ?? '', INPUT_LIMITS.shortLabel);
+    const coverRes = validateSafeUrl(category.cover_image ?? '', { allowRelative: true, maxLength: INPUT_LIMITS.url });
+    if (!nameFaRes.ok || !nameEnRes.ok || !descFaRes.ok || !descEnRes.ok || !unitFaRes.ok || !unitEnRes.ok || !coverRes.ok) {
+      return res.status(400).json({ error: 'مقادیر دسته‌بندی شامل کاراکتر غیرمجاز یا بیش از سقف مجاز است.' });
+    }
+
+    const normalizedBase: Record<string, any> = {
       ...category,
       slug: cleanSlug,
+      name_fa: nameFaRes.value,
+      name_en: nameEnRes.value,
+      description_fa: descFaRes.value || null,
+      description_en: descEnRes.value || null,
+      cover_image: coverRes.value || null,
       price_inquiry_only: Boolean(category.price_inquiry_only),
       show_last_price_on_inquiry: Boolean(category.price_inquiry_only && category.show_last_price_on_inquiry),
       has_size_variants: Boolean(category.has_size_variants),
-      unit_label_fa: typeof category.unit_label_fa === 'string' && category.unit_label_fa.trim() ? category.unit_label_fa.trim() : null,
-      unit_label_en: typeof category.unit_label_en === 'string' && category.unit_label_en.trim() ? category.unit_label_en.trim() : null,
+      unit_label_fa: unitFaRes.value || null,
+      unit_label_en: unitEnRes.value || null,
       max_order_qty: category.max_order_qty == null ? null : Number(category.max_order_qty),
     };
-    const values = columns.map(column => ['filters_config', 'hashtags', 'materials_config'].includes(column) ? JSON.stringify(normalizedCategory[column]) : normalizedCategory[column] ?? null);
-    const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ');
-    const updates = columns.filter(column => column !== 'id' && column !== 'created_at').map(column => `${column} = EXCLUDED.${column}`).join(', ');
+
     const client = await pool.connect().catch(() => null);
     if (!client) return res.status(503).json({ error: 'Database unavailable.' });
     try {
       await client.query('BEGIN');
-      const existingRes = await client.query('SELECT slug, base_type FROM public.categories WHERE id = $1 FOR UPDATE', [normalizedCategory.id]);
+      const existingRes = await client.query(
+        "SELECT id, slug, base_type, COALESCE(slug_aliases, '[]'::jsonb) AS slug_aliases FROM public.categories WHERE id = $1 FOR UPDATE",
+        [normalizedBase.id]
+      );
       const existingRow = existingRes.rows[0] || null;
-      if (bases.includes(normalizedCategory.id) && normalizedCategory.base_type !== normalizedCategory.id) {
+      if (bases.includes(normalizedBase.id) && normalizedBase.base_type !== normalizedBase.id) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'ساختار فنی سه‌بعدی ۴ دسته پایه قابل تغییر نیست.' });
       }
-      if (existingRow && bases.includes(existingRow.id) && normalizedCategory.base_type !== existingRow.base_type) {
+      if (existingRow && bases.includes(existingRow.id) && normalizedBase.base_type !== existingRow.base_type) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'ساختار فنی سه‌بعدی دسته‌های پایه قابل تغییر نیست.' });
       }
-      const oldSlug = existingRow?.slug ? String(existingRow.slug) : null;
+      const oldSlug = existingRow?.slug ? String(existingRow.slug).toLowerCase() : null;
+      const existingAliases: string[] = Array.isArray(existingRow?.slug_aliases)
+        ? existingRow.slug_aliases.map((item: unknown) => String(item || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      const reqAliases: string[] = Array.isArray(category.slug_aliases)
+        ? category.slug_aliases
+            .map((item: unknown) => String(item || '').trim().toLowerCase())
+            .filter((item: string) => /^[a-z0-9][a-z0-9-]{0,119}$/.test(item))
+        : [];
+      const aliasSet = new Set<string>([...existingAliases, ...reqAliases]);
+      if (oldSlug && oldSlug !== cleanSlug) {
+        aliasSet.add(oldSlug);
+      }
+      aliasSet.delete(cleanSlug);
+      normalizedBase.slug_aliases = Array.from(aliasSet).slice(0, 12);
+
+      const values = columns.map(column =>
+        ['filters_config', 'hashtags', 'materials_config', 'slug_aliases'].includes(column)
+          ? JSON.stringify(normalizedBase[column])
+          : normalizedBase[column] ?? null
+      );
+      const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ');
+      const updates = columns.filter(column => column !== 'id' && column !== 'created_at').map(column => `${column} = EXCLUDED.${column}`).join(', ');
+
       const result = await client.query(
         `INSERT INTO public.categories (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (id) DO UPDATE SET ${updates} RETURNING *`,
         values

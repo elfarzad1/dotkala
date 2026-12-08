@@ -46,6 +46,7 @@ import { drawPerspectiveImage, Point2D } from '../../utils/perspectiveWarp';
 import { getDecorRugPlacement } from '../../utils/decorRugGeometry';
 import { useAuth } from '../../contexts/AuthContext';
 import { getAuthHeaders } from '../../utils/authHeaders';
+import decorRoomBeige from '../../assets/images/decor_room_beige.webp';
 
 // Helper to calculate control points for closed smooth Catmull-Rom / Bezier spline
 function getSmoothControlPoints(points: Point2D[], tension = 0.55) {
@@ -167,7 +168,7 @@ export default function PremadeDecorViewer({
     return rugItem.imageUrl || rugItem.customTextureUrl || rugItem.image_url || rugItem.image || rugItem.primaryImage || rugItem.url || '';
   }, []);
 
-  const activeRugUrl = getRugImageUrl(activeRug) || 'https://images.unsplash.com/photo-1600121848594-d8644e57abab?auto=format&fit=crop&w=800&q=80';
+  const activeRugUrl = getRugImageUrl(activeRug) || decorRoomBeige;
 
   // Initial setup from local storage or scene defaults
   const loadSavedConfig = useCallback(() => {

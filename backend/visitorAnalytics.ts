@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import type { Pool } from 'pg';
 import { logError, resolveClientIp, sendErrorResponse } from './logger';
+import { sanitizePlainText, stripControlAndBidiChars } from './inputValidation';
 
 export interface VisitorAnalyticsAuthContext {
   uid: string;
@@ -141,7 +142,7 @@ export function createVisitorAnalyticsRouter(params: {
       return res.status(204).end();
     }
     const body = req.body || {};
-    const rawPath = typeof body.path === 'string' ? body.path.trim() : '/';
+    const rawPath = typeof body.path === 'string' ? stripControlAndBidiChars(body.path).trim() : '/';
     const cleanPath = (rawPath.startsWith('/') ? rawPath : `/${rawPath}`).slice(0, 300);
     if (cleanPath.startsWith('/api/') || cleanPath.startsWith('/media/')) {
       return res.status(204).end();
@@ -157,12 +158,13 @@ export function createVisitorAnalyticsRouter(params: {
         : 'other';
     const entityId =
       typeof body.entityId === 'string' && body.entityId.trim()
-        ? body.entityId.trim().slice(0, 120)
+        ? stripControlAndBidiChars(body.entityId).trim().slice(0, 120)
         : null;
-    const entityTitle =
+    const entityTitleCheck =
       typeof body.entityTitle === 'string' && body.entityTitle.trim()
-        ? body.entityTitle.trim().slice(0, 200)
-        : null;
+        ? sanitizePlainText(body.entityTitle, 200)
+        : { ok: true, value: '' };
+    const entityTitle = entityTitleCheck.ok && entityTitleCheck.value ? entityTitleCheck.value : null;
     const screenWidth =
       typeof body.screenWidth === 'number' && Number.isFinite(body.screenWidth) && body.screenWidth > 100 && body.screenWidth < 10000
         ? Math.round(body.screenWidth)

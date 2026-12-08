@@ -5,6 +5,7 @@ import { localSessionToken } from './localAuthRoutes';
 import { resolveLocalSession } from './localAuth';
 import { logError, sendErrorResponse } from './logger';
 import { invalidatePublicBootstrapCache } from './bootstrapCache';
+import { INPUT_LIMITS, sanitizePlainText, validateSafeUrl } from './inputValidation';
 
 const productFields = ['title_fa', 'title_en', 'description_fa', 'description_en', 'image_url', 'category', 'category_slug', 'collection_id', 'tags', 'color', 'material', 'price', 'width', 'height', 'ar_aspect_ratio', 'stock_status', 'out_of_stock_at', 'renewal_deadline_at', 'has_nudity', 'discount_percent', 'discount_starts_at', 'discount_ends_at', 'discount_updated_at', 'unit_label_fa', 'unit_label_en', 'max_order_qty', 'size_variants'];
 const collectionFields = ['name_fa', 'name_en', 'slug', 'description', 'sort_order', 'discount_percent', 'discount_starts_at', 'discount_ends_at', 'discount_updated_at'];
@@ -51,20 +52,50 @@ function normalizeIncomingDiscountFields(data: Record<string, any>) {
 
 function validProduct(data: any): boolean {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
-  for (const key of ['title_fa', 'title_en', 'description_fa', 'description_en', 'image_url', 'category', 'category_slug', 'color', 'material']) {
-    if (key in data && data[key] !== null && (typeof data[key] !== 'string' || data[key].length > 4000)) return false;
+  if (!Object.keys(data).every(key => productFields.includes(key))) return false;
+  const textChecks: Array<{ key: string; max: number; required?: boolean; multiline?: boolean }> = [
+    { key: 'title_fa', max: INPUT_LIMITS.title, required: true },
+    { key: 'title_en', max: INPUT_LIMITS.title, required: true },
+    { key: 'description_fa', max: INPUT_LIMITS.description, multiline: true },
+    { key: 'description_en', max: INPUT_LIMITS.description, multiline: true },
+    { key: 'category', max: INPUT_LIMITS.slug, required: true },
+    { key: 'category_slug', max: INPUT_LIMITS.slug },
+    { key: 'color', max: INPUT_LIMITS.color, required: true },
+    { key: 'material', max: INPUT_LIMITS.material, required: true },
+    { key: 'unit_label_fa', max: INPUT_LIMITS.shortLabel },
+    { key: 'unit_label_en', max: INPUT_LIMITS.shortLabel },
+  ];
+  for (const rule of textChecks) {
+    if (!(rule.key in data) || data[rule.key] === null) {
+      if (rule.required && rule.key in data) return false;
+      continue;
+    }
+    const res = sanitizePlainText(data[rule.key], rule.max, { multiline: rule.multiline });
+    if (!res.ok) return false;
+    if (rule.required && !res.value) return false;
+    data[rule.key] = res.value || (rule.required ? res.value : null);
   }
-  for (const key of ['title_fa', 'title_en', 'category', 'color', 'material']) if (key in data && (typeof data[key] !== 'string' || !data[key].trim())) return false;
-  if ('image_url' in data && (!data.image_url || /^(data|blob):/i.test(data.image_url))) return false;
+  if ('image_url' in data) {
+    const imgRes = validateSafeUrl(data.image_url, { allowRelative: true, maxLength: INPUT_LIMITS.url });
+    if (!imgRes.ok || !imgRes.value) return false;
+    data.image_url = imgRes.value;
+  }
   if ('price' in data && data.price !== null && (!Number.isSafeInteger(data.price) || data.price < 0)) return false;
-  if ('tags' in data && (!Array.isArray(data.tags) || data.tags.length > 100 || data.tags.some((tag: unknown) => typeof tag !== 'string' || tag.length > 100))) return false;
+  if ('tags' in data) {
+    if (!Array.isArray(data.tags) || data.tags.length > 100) return false;
+    const cleanedTags: string[] = [];
+    for (const tag of data.tags) {
+      const tagRes = sanitizePlainText(tag, INPUT_LIMITS.tag);
+      if (!tagRes.ok) return false;
+      if (tagRes.value) cleanedTags.push(tagRes.value);
+    }
+    data.tags = cleanedTags;
+  }
   if ('stock_status' in data && !['in_stock', 'out_of_stock_renewable', 'out_of_stock_permanent'].includes(data.stock_status)) return false;
   if ('collection_id' in data && data.collection_id !== null && (typeof data.collection_id !== 'string' || data.collection_id.length > 120)) return false;
   for (const key of ['width', 'height', 'out_of_stock_at', 'renewal_deadline_at']) if (key in data && data[key] !== null && (typeof data[key] !== 'number' || !Number.isFinite(data[key]) || data[key] < 0)) return false;
   if ('ar_aspect_ratio' in data && data.ar_aspect_ratio !== null && (typeof data.ar_aspect_ratio !== 'number' || !Number.isFinite(data.ar_aspect_ratio) || data.ar_aspect_ratio <= 0.05 || data.ar_aspect_ratio > 20)) return false;
   if ('has_nudity' in data && typeof data.has_nudity !== 'boolean') return false;
-  if ('unit_label_fa' in data && data.unit_label_fa !== null && (typeof data.unit_label_fa !== 'string' || data.unit_label_fa.length > 60)) return false;
-  if ('unit_label_en' in data && data.unit_label_en !== null && (typeof data.unit_label_en !== 'string' || data.unit_label_en.length > 60)) return false;
   if ('max_order_qty' in data && data.max_order_qty !== null && (!Number.isSafeInteger(data.max_order_qty) || data.max_order_qty < 1 || data.max_order_qty > 999)) return false;
   if ('size_variants' in data) {
     if (!Array.isArray(data.size_variants) || data.size_variants.length > 50) return false;
@@ -73,24 +104,34 @@ function validProduct(data: any): boolean {
         !v ||
         typeof v !== 'object' ||
         typeof v.id !== 'string' || !v.id.trim() || v.id.length > 100 ||
-        typeof v.label !== 'string' || !v.label.trim() || v.label.length > 120 ||
         typeof v.widthCm !== 'number' || !Number.isFinite(v.widthCm) || v.widthCm <= 0 || v.widthCm > 10000 ||
         typeof v.heightCm !== 'number' || !Number.isFinite(v.heightCm) || v.heightCm <= 0 || v.heightCm > 10000 ||
         typeof v.price !== 'number' || !Number.isSafeInteger(v.price) || v.price < 0
       ) {
         return false;
       }
+      const labelRes = sanitizePlainText(v.label, INPUT_LIMITS.shortLabel);
+      if (!labelRes.ok || !labelRes.value) return false;
+      v.label = labelRes.value;
     }
   }
   if (!validDiscountFields(data)) return false;
-  return Object.keys(data).every(key => productFields.includes(key));
+  return true;
 }
 
 function validCollection(data: any): boolean {
-  return data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).every(key => collectionFields.includes(key)) &&
-    ['name_fa', 'name_en', 'slug', 'description'].every(key => !(key in data) || (typeof data[key] === 'string' && data[key].length <= 1000)) &&
-    (!('sort_order' in data) || Number.isSafeInteger(data.sort_order)) &&
-    validDiscountFields(data);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (!Object.keys(data).every(key => collectionFields.includes(key))) return false;
+  if ('sort_order' in data && !Number.isSafeInteger(data.sort_order)) return false;
+  if (!validDiscountFields(data)) return false;
+  for (const key of ['name_fa', 'name_en', 'slug', 'description'] as const) {
+    if (!(key in data)) continue;
+    const max = key === 'description' ? INPUT_LIMITS.description : key === 'slug' ? INPUT_LIMITS.slug : INPUT_LIMITS.title;
+    const res = sanitizePlainText(data[key] ?? '', max, { multiline: key === 'description' });
+    if (!res.ok) return false;
+    data[key] = res.value;
+  }
+  return true;
 }
 
 async function checkCollection(client: PoolClient, collectionId: unknown, sellerId: string) {
@@ -346,10 +387,11 @@ export function localCatalogRouter(pool: Pool) {
   router.post('/products/:id/reject', async (req, res) => {
     const actor = res.locals.actor;
     if (actor.role !== 'admin') return sendErrorResponse(res, 403, 'فقط مدیر کل مجاز به رد محصول است.');
-    const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (rawReason.length < 4 || rawReason.length > 1000) {
-      return sendErrorResponse(res, 400, 'لطفاً دلیل رد محصول را وارد کنید (بین ۴ تا ۱۰۰۰ کاراکتر).');
+    const reasonCheck = sanitizePlainText(req.body?.reason ?? '', INPUT_LIMITS.message, { multiline: true });
+    if (!reasonCheck.ok || reasonCheck.value.length < 4) {
+      return sendErrorResponse(res, 400, reasonCheck.reason || 'لطفاً دلیل رد محصول را وارد کنید (بین ۴ تا ۱۰۰۰ کاراکتر).');
     }
+    const rawReason = reasonCheck.value;
     try {
       const updated = await pool.query(
         `UPDATE public.products

@@ -1,12 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import {
-  ALL_CATEGORY_FILTERS,
-  BASE_TYPE_LABELS,
-  CORE_BASE_TYPES,
-  DEFAULT_CATEGORY_FILTERS,
   allowedProductCategories,
-  getBaseTypeDefaultUnit,
   getEffectiveProductCategorySlug,
   resolveBaseType,
   resolveCategoryDef,
@@ -14,26 +9,15 @@ import {
 } from '../../utils/productCategories';
 import { getMaterialsForCategory, getPredefinedTags } from '../../utils/hashtagHelper';
 import {
-  BaseProductType,
-  CategoryDefinition,
-  CategoryFilterKey,
-  CategoryHashtagOption,
-  CategoryMaterialOption,
   ProductType,
   ProductItem,
   ProductSizeVariant,
   UserInteraction,
   UserRole,
   UserProfile,
-  HeroSlide,
-  HeroSlideTargetType,
 } from '../../types/database';
-import { uploadImageToStorage, uploadImageWithDetails } from '../../utils/storageUploader';
-import {
-  HERO_PRESET_IMAGES,
-  resolveHeroSlideImage,
-  buildHeroGradientOverlay,
-} from '../../utils/heroSlides';
+import { uploadImageToStorage } from '../../utils/storageUploader';
+import { INPUT_LIMITS, sanitizeTypedInput } from '../../utils/inputSanitizer';
 import {
   RENEWAL_WINDOW_MS,
   getEffectiveStockStatus,
@@ -57,6 +41,10 @@ import { useContactMessages } from '../../contexts/ContactMessagesContext';
 import { LocalOrdersPanel } from './LocalOrdersPanel';
 import CouponManagementPanel from './CouponManagementPanel';
 import QuestionsManagementPanel from './QuestionsManagementPanel';
+import AdminHeroTab from './admin/AdminHeroTab';
+import AdminCategoriesTab from './admin/AdminCategoriesTab';
+import AdminSiteCmsTab from './admin/AdminSiteCmsTab';
+import AdminAnalyticsTab from './admin/AdminAnalyticsTab';
 import { secureGetItem } from '../../utils/secureStorage';
 import { localAuthMode } from '../../lib/localAuth';
 import type { ProductQuestion } from '../../types/database';
@@ -108,6 +96,7 @@ import {
   Globe,
   TicketPercent,
   HelpCircle,
+  FileText,
 } from 'lucide-react';
 
 export type AdminManagementSection = 'operations' | 'catalog';
@@ -140,14 +129,9 @@ export default function AdminPanel({
   const {
     user: currentAdmin,
     categories,
-    createCategory,
-    updateCategory,
-    deleteCategory,
     storeCollections,
     heroSlides,
-    createHeroSlide,
-    updateHeroSlide,
-    deleteHeroSlide,
+    siteSettings,
     approveProduct,
     rejectProduct,
     deleteProduct,
@@ -172,7 +156,7 @@ export default function AdminPanel({
   const [pendingQuestionsCount, setPendingQuestionsCount] = useState(0);
   const [selectedAdminChatThreadId, setSelectedAdminChatThreadId] = useState<string | null>(null);
   const [catalogSubTab, setCatalogSubTab] = useState<
-    'oversight' | 'analytics' | 'moderation' | 'catalog' | 'stock' | 'categories' | 'banners' | 'upload' | 'seo' | 'maintenance' | 'logs'
+    'oversight' | 'analytics' | 'moderation' | 'catalog' | 'stock' | 'categories' | 'banners' | 'site-cms' | 'upload' | 'seo' | 'maintenance' | 'logs'
   >('moderation');
   const [oversightStoreQuery, setOversightStoreQuery] = useState('');
 
@@ -233,58 +217,12 @@ export default function AdminPanel({
   const [productSearch, setProductSearch] = useState('');
   const [catalogPage, setCatalogPage] = useState(1);
 
-  // Dynamic Category CRUD states
-  const [catEditorMode, setCatEditorMode] = useState<'closed' | 'create' | 'edit'>('closed');
-  const [editingCatId, setEditingCatId] = useState<string | null>(null);
-  const [catSlug, setCatSlug] = useState('');
-  const [catNameFa, setCatNameFa] = useState('');
-  const [catNameEn, setCatNameEn] = useState('');
-  const [catDescFa, setCatDescFa] = useState('');
-  const [catDescEn, setCatDescEn] = useState('');
-  const [catBaseType, setCatBaseType] = useState<BaseProductType>('rug');
-  const [catFilters, setCatFilters] = useState<CategoryFilterKey[]>(DEFAULT_CATEGORY_FILTERS);
-  const [catMaterials, setCatMaterials] = useState<CategoryMaterialOption[]>([]);
-  const [catHashtags, setCatHashtags] = useState<CategoryHashtagOption[]>([]);
-  const [catSortOrder, setCatSortOrder] = useState<number>(10);
-  const [catIsActive, setCatIsActive] = useState<boolean>(true);
-  const [catPriceInquiryOnly, setCatPriceInquiryOnly] = useState<boolean>(false);
-  const [catShowLastPriceOnInquiry, setCatShowLastPriceOnInquiry] = useState<boolean>(false);
-  const [catUnitLabelFa, setCatUnitLabelFa] = useState<string>('تخته');
-  const [catUnitLabelEn, setCatUnitLabelEn] = useState<string>('Piece');
-  const [catMaxOrderQty, setCatMaxOrderQty] = useState<string>('');
-  const [catHasSizeVariants, setCatHasSizeVariants] = useState<boolean>(false);
-  const [catSaving, setCatSaving] = useState<boolean>(false);
-  const [newMatValue, setNewMatValue] = useState('');
-  const [newMatFa, setNewMatFa] = useState('');
-  const [newMatEn, setNewMatEn] = useState('');
-  const [newTagFa, setNewTagFa] = useState('');
-  const [newTagEn, setNewTagEn] = useState('');
-
   // Phase 4: Stock review & expired renewable queue states
   const [stockFilter, setStockFilter] = useState<'all' | 'expired' | 'renewable' | 'permanent'>('all');
   const [stockActionId, setStockActionId] = useState<string | null>(null);
   const [adminRestockTarget, setAdminRestockTarget] = useState<ProductItem | null>(null);
   const [adminRestockPrice, setAdminRestockPrice] = useState('');
   const [adminRestockSubmitting, setAdminRestockSubmitting] = useState(false);
-
-  // Phase 4: Dynamic Hero Slides & Per-Banner Gradient Manager states
-  const [bannerEditorMode, setBannerEditorMode] = useState<'closed' | 'create' | 'edit'>('closed');
-  const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
-  const [bannerLabel, setBannerLabel] = useState('');
-  const [bannerTitle, setBannerTitle] = useState('');
-  const [bannerDescription, setBannerDescription] = useState('');
-  const [bannerActionLabel, setBannerActionLabel] = useState('دیدن دسته‌بندی‌ها');
-  const [bannerTargetType, setBannerTargetType] = useState<HeroSlideTargetType>('category');
-  const [bannerTargetValue, setBannerTargetValue] = useState('categories');
-  const [bannerImageUrl, setBannerImageUrl] = useState('preset:beige');
-  const [bannerSelectedFile, setBannerSelectedFile] = useState<File | null>(null);
-  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
-  const [bannerOverlayEnabled, setBannerOverlayEnabled] = useState(true);
-  const [bannerOverlayColor, setBannerOverlayColor] = useState('#14271e');
-  const [bannerSortOrder, setBannerSortOrder] = useState<number>(1);
-  const [bannerIsActive, setBannerIsActive] = useState(true);
-  const [bannerSaving, setBannerSaving] = useState(false);
-  const bannerFileInputRef = useRef<HTMLInputElement>(null);
 
   // Admin Direct Upload states
   const [adminTitleFa, setAdminTitleFa] = useState('');
@@ -354,14 +292,6 @@ export default function AdminPanel({
       window.removeEventListener('npv-questions-updated', onQuestionsUpdated);
     };
   }, [opsSubTab]);
-
-  useEffect(() => {
-    return () => {
-      if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(bannerPreviewUrl);
-      }
-    };
-  }, [bannerPreviewUrl]);
 
   useEffect(() => {
     if (categories.length > 0 && !categories.some((c) => c.slug === adminCategory)) {
@@ -703,8 +633,8 @@ export default function AdminPanel({
         finalUrl = await uploadImageToStorage(adminSelectedFile, adminTitleEn || adminTitleFa || 'admin-product');
       }
 
-      let sellerName = 'dotVisionX Prime';
-      let sellerNameEn = 'dotVisionX Prime';
+      let sellerName = siteSettings?.brandNameFa || 'کاتالوگ رسمی';
+      let sellerNameEn = siteSettings?.brandNameEn || 'Official Catalog';
       if (adminSellerId !== 'system-preset') {
         const found = usersList.find((u) => u.uid === adminSellerId);
         if (found) {
@@ -803,150 +733,6 @@ export default function AdminPanel({
       triggerFeedback(err.message || 'Error uploading product', true);
     } finally {
       setAdminSubmitting(false);
-    }
-  };
-
-  const openCreateCategoryForm = () => {
-    const baseMats = getMaterialsForCategory('rug');
-    const baseTags = getPredefinedTags('rug', baseMats[0]?.value || 'carpet').slice(0, 6);
-    const defaultUnit = getBaseTypeDefaultUnit('rug');
-    setEditingCatId(null);
-    setCatSlug('');
-    setCatNameFa('');
-    setCatNameEn('');
-    setCatDescFa('');
-    setCatDescEn('');
-    setCatBaseType('rug');
-    setCatFilters([...DEFAULT_CATEGORY_FILTERS]);
-    setCatMaterials(baseMats);
-    setCatHashtags(baseTags);
-    setCatSortOrder(categories.length + 1);
-    setCatIsActive(true);
-    setCatPriceInquiryOnly(false);
-    setCatShowLastPriceOnInquiry(false);
-    setCatUnitLabelFa(defaultUnit.unitFa);
-    setCatUnitLabelEn(defaultUnit.unitEn);
-    setCatMaxOrderQty(defaultUnit.defaultMaxQty != null ? String(defaultUnit.defaultMaxQty) : '');
-    setCatHasSizeVariants(false);
-    setNewMatValue('');
-    setNewMatFa('');
-    setNewMatEn('');
-    setNewTagFa('');
-    setNewTagEn('');
-    setCatEditorMode('create');
-  };
-
-  const openEditCategoryForm = (cat: CategoryDefinition) => {
-    const defaultUnit = getBaseTypeDefaultUnit(cat.baseType);
-    setEditingCatId(cat.id);
-    setCatSlug(cat.slug);
-    setCatNameFa(cat.nameFa);
-    setCatNameEn(cat.nameEn);
-    setCatDescFa(cat.descriptionFa || '');
-    setCatDescEn(cat.descriptionEn || '');
-    setCatBaseType(cat.baseType);
-    setCatFilters([...(cat.filtersConfig || DEFAULT_CATEGORY_FILTERS)]);
-    setCatMaterials([...(cat.materialsConfig || [])]);
-    setCatHashtags([...(cat.hashtags || [])]);
-    setCatSortOrder(cat.sortOrder ?? 1);
-    setCatIsActive(cat.isActive);
-    setCatPriceInquiryOnly(Boolean(cat.priceInquiryOnly));
-    setCatShowLastPriceOnInquiry(Boolean(cat.priceInquiryOnly && cat.showLastPriceOnInquiry));
-    setCatUnitLabelFa(cat.unitLabelFa || defaultUnit.unitFa);
-    setCatUnitLabelEn(cat.unitLabelEn || defaultUnit.unitEn);
-    setCatMaxOrderQty(cat.maxOrderQty != null ? String(cat.maxOrderQty) : '');
-    setCatHasSizeVariants(Boolean(cat.hasSizeVariants));
-    setNewMatValue('');
-    setNewMatFa('');
-    setNewMatEn('');
-    setNewTagFa('');
-    setNewTagEn('');
-    setCatEditorMode('edit');
-  };
-
-  const handleSaveCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanedSlug = (catSlug || catNameEn)
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    if (!catNameFa.trim() || !catNameEn.trim() || !cleanedSlug) {
-      triggerFeedback(
-        isFa ? 'عنوان فارسی، انگلیسی و شناسه URL دسته الزامی است.' : 'Persian/English names and slug are required.',
-        true
-      );
-      return;
-    }
-    const parsedMaxQty =
-      catMaxOrderQty.trim() === ''
-        ? null
-        : Number.isSafeInteger(Number(catMaxOrderQty)) && Number(catMaxOrderQty) >= 1
-        ? Number(catMaxOrderQty)
-        : undefined;
-    if (parsedMaxQty === undefined) {
-      triggerFeedback(
-        isFa ? 'سقف تعداد سفارش باید خالی یا عدد صحیح مثبت باشد.' : 'Max order qty must be positive.',
-        true
-      );
-      return;
-    }
-
-    setCatSaving(true);
-    try {
-      const unitFa = catUnitLabelFa.trim() || getBaseTypeDefaultUnit(catBaseType).unitFa;
-      const unitEn = catUnitLabelEn.trim() || getBaseTypeDefaultUnit(catBaseType).unitEn;
-      const showLastPrice = catPriceInquiryOnly ? catShowLastPriceOnInquiry : false;
-
-      if (catEditorMode === 'create') {
-        await createCategory({
-          slug: cleanedSlug,
-          nameFa: catNameFa.trim(),
-          nameEn: catNameEn.trim(),
-          descriptionFa: catDescFa.trim() || undefined,
-          descriptionEn: catDescEn.trim() || undefined,
-          baseType: catBaseType,
-          filtersConfig: catFilters,
-          hashtags: catHashtags,
-          materialsConfig: catMaterials.length > 0 ? catMaterials : getMaterialsForCategory(catBaseType),
-          sortOrder: Number(catSortOrder) || categories.length + 1,
-          isActive: catIsActive,
-          priceInquiryOnly: catPriceInquiryOnly,
-          showLastPriceOnInquiry: showLastPrice,
-          unitLabelFa: unitFa,
-          unitLabelEn: unitEn,
-          maxOrderQty: parsedMaxQty,
-          hasSizeVariants: catHasSizeVariants,
-        });
-        triggerFeedback(isFa ? `دسته «${catNameFa.trim()}» ایجاد شد.` : `Category "${catNameEn.trim()}" created.`);
-      } else if (catEditorMode === 'edit' && editingCatId) {
-        await updateCategory(editingCatId, {
-          slug: cleanedSlug,
-          nameFa: catNameFa.trim(),
-          nameEn: catNameEn.trim(),
-          descriptionFa: catDescFa.trim(),
-          descriptionEn: catDescEn.trim(),
-          baseType: catBaseType,
-          filtersConfig: catFilters,
-          hashtags: catHashtags,
-          materialsConfig: catMaterials,
-          sortOrder: Number(catSortOrder) || 1,
-          isActive: catIsActive,
-          priceInquiryOnly: catPriceInquiryOnly,
-          showLastPriceOnInquiry: showLastPrice,
-          unitLabelFa: unitFa,
-          unitLabelEn: unitEn,
-          maxOrderQty: parsedMaxQty,
-          hasSizeVariants: catHasSizeVariants,
-        });
-        triggerFeedback(isFa ? `تنظیمات دسته «${catNameFa.trim()}» ذخیره شد.` : `Category "${catNameEn.trim()}" updated.`);
-      }
-      setCatEditorMode('closed');
-      setEditingCatId(null);
-    } catch (err: any) {
-      triggerFeedback(err?.message || (isFa ? 'خطا در ذخیره دسته‌بندی' : 'Failed to save category'), true);
-    } finally {
-      setCatSaving(false);
     }
   };
 
@@ -1198,126 +984,6 @@ export default function AdminPanel({
     }
   };
 
-  const openCreateBannerForm = () => {
-    if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(bannerPreviewUrl);
-    }
-    setEditingBannerId(null);
-    setBannerLabel('پاساژ دکوراسیون dotVisionX');
-    setBannerTitle('');
-    setBannerDescription('');
-    setBannerActionLabel('مشاهده');
-    setBannerTargetType('category');
-    setBannerTargetValue('categories');
-    setBannerImageUrl('preset:beige');
-    setBannerSelectedFile(null);
-    setBannerPreviewUrl(null);
-    setBannerOverlayEnabled(true);
-    setBannerOverlayColor('#14271e');
-    setBannerSortOrder(heroSlides.length + 1);
-    setBannerIsActive(true);
-    setBannerEditorMode('create');
-  };
-
-  const openEditBannerForm = (slide: HeroSlide) => {
-    if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(bannerPreviewUrl);
-    }
-    setEditingBannerId(slide.id);
-    setBannerLabel(slide.label || '');
-    setBannerTitle(slide.title);
-    setBannerDescription(slide.description || '');
-    setBannerActionLabel(slide.actionLabel || 'مشاهده');
-    setBannerTargetType(slide.targetType || 'category');
-    setBannerTargetValue(slide.targetValue || 'categories');
-    setBannerImageUrl(slide.imageUrl || 'preset:beige');
-    setBannerSelectedFile(null);
-    setBannerPreviewUrl(null);
-    setBannerOverlayEnabled(slide.overlayEnabled !== false);
-    setBannerOverlayColor(slide.overlayColor || '#14271e');
-    setBannerSortOrder(slide.sortOrder ?? 1);
-    setBannerIsActive(slide.isActive !== false);
-    setBannerEditorMode('edit');
-  };
-
-  const handleBannerFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(bannerPreviewUrl);
-    }
-    setBannerSelectedFile(file);
-    setBannerPreviewUrl(URL.createObjectURL(file));
-    e.target.value = '';
-  };
-
-  const handleSaveBanner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bannerTitle.trim()) {
-      triggerFeedback(isFa ? 'عنوان بنر نمی‌تواند خالی باشد.' : 'Banner title is required.', true);
-      return;
-    }
-
-    setBannerSaving(true);
-    try {
-      let finalImage = bannerImageUrl.trim();
-      if (bannerSelectedFile) {
-        const uploadRes = await uploadImageWithDetails(
-          bannerSelectedFile,
-          `hero-banner-${bannerSortOrder || 1}`
-        );
-        finalImage = uploadRes.url;
-      }
-
-      if (!finalImage || finalImage.startsWith('data:') || finalImage.startsWith('blob:')) {
-        triggerFeedback(
-          isFa ? 'لطفاً تصویر بنر را آپلود کنید یا از گالری پیش‌فرض انتخاب نمایید.' : 'Please select or upload a banner image.',
-          true
-        );
-        return;
-      }
-
-      const payload = {
-        label: bannerLabel.trim(),
-        title: bannerTitle.trim(),
-        description: bannerDescription.trim(),
-        actionLabel: bannerActionLabel.trim() || 'مشاهده',
-        targetType: bannerTargetType,
-        targetValue:
-          bannerTargetType === 'studio'
-            ? 'studio'
-            : bannerTargetType === 'premade-decor'
-            ? 'premade-decor'
-            : bannerTargetValue.trim() || 'categories',
-        imageUrl: finalImage,
-        overlayEnabled: bannerOverlayEnabled,
-        overlayColor: bannerOverlayColor || '#14271e',
-        sortOrder: Number(bannerSortOrder) || 1,
-        isActive: bannerIsActive,
-      };
-
-      if (bannerEditorMode === 'create') {
-        await createHeroSlide(payload);
-        triggerFeedback(isFa ? 'اسلاید جدید بنر با موفقیت ثبت شد.' : 'Hero slide created.');
-      } else if (bannerEditorMode === 'edit' && editingBannerId) {
-        await updateHeroSlide(editingBannerId, payload);
-        triggerFeedback(isFa ? 'اسلاید بنر بروزرسانی شد.' : 'Hero slide updated.');
-      }
-
-      if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(bannerPreviewUrl);
-      }
-      setBannerSelectedFile(null);
-      setBannerPreviewUrl(null);
-      setBannerEditorMode('closed');
-      setEditingBannerId(null);
-    } catch (err: any) {
-      triggerFeedback(err?.message || (isFa ? 'خطا در ذخیره اسلاید بنر' : 'Failed to save hero slide'), true);
-    } finally {
-      setBannerSaving(false);
-    }
-  };
-
   const tagCounts: Record<string, number> = {};
   interactions.forEach((inter) => {
     (inter.tags || []).forEach((t) => {
@@ -1428,7 +1094,7 @@ export default function AdminPanel({
           {/* Segmented Sub-navigation */}
           <nav
             aria-label={isFa ? 'زیربخش‌های عملیات و ارتباطات' : 'Operations sub-navigation'}
-            className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#dce4db] bg-white p-2"
+            className="flex flex-nowrap overflow-x-auto scrollbar-none sm:flex-wrap items-center gap-1.5 rounded-2xl border border-[#dce4db] bg-white p-2"
           >
             <button
               type="button"
@@ -1564,9 +1230,10 @@ export default function AdminPanel({
                   <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
+                    maxLength={INPUT_LIMITS.search}
                     placeholder={isFa ? 'جستجوی نام فروشگاه یا ایمیل...' : 'Search store or email...'}
                     value={companySearchQuery}
-                    onChange={(e) => setCompanySearchQuery(e.target.value)}
+                    onChange={(e) => setCompanySearchQuery(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))}
                     className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-2 text-xs text-[#25332d] placeholder:text-[#84958c] focus:outline-none focus:border-[#304b3d]"
                   />
                 </div>
@@ -1928,11 +1595,15 @@ export default function AdminPanel({
                                   </span>
                                   <input
                                     type="text"
+                                    maxLength={INPUT_LIMITS.name}
                                     value={nameDraft.displayName}
                                     onChange={(e) =>
                                       setSellerNameDrafts((prev) => ({
                                         ...prev,
-                                        [sel.uid]: { ...nameDraft, displayName: e.target.value },
+                                        [sel.uid]: {
+                                          ...nameDraft,
+                                          displayName: sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.name }),
+                                        },
                                       }))
                                     }
                                     className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
@@ -1945,11 +1616,15 @@ export default function AdminPanel({
                                   <input
                                     type="text"
                                     dir="ltr"
+                                    maxLength={INPUT_LIMITS.name}
                                     value={nameDraft.displayNameEn}
                                     onChange={(e) =>
                                       setSellerNameDrafts((prev) => ({
                                         ...prev,
-                                        [sel.uid]: { ...nameDraft, displayNameEn: e.target.value },
+                                        [sel.uid]: {
+                                          ...nameDraft,
+                                          displayNameEn: sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.name }),
+                                        },
                                       }))
                                     }
                                     className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs font-mono text-[#25332d]"
@@ -2143,11 +1818,12 @@ export default function AdminPanel({
                     <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
+                      maxLength={INPUT_LIMITS.search}
                       placeholder={
                         isFa ? 'جستجو با نام، ایمیل، موبایل یا شناسه...' : 'Search name, email, phone, or UID...'
                       }
                       value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
+                      onChange={(e) => setUserSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))}
                       className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-2 text-xs text-[#25332d]"
                     />
                   </div>
@@ -2506,9 +2182,10 @@ export default function AdminPanel({
                     <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
+                      maxLength={INPUT_LIMITS.search}
                       placeholder={isFa ? 'جستجوی نام، ایمیل یا تلفن...' : 'Search name, email, phone...'}
                       value={customerSearch}
-                      onChange={(e) => setCustomerSearch(e.target.value)}
+                      onChange={(e) => setCustomerSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))}
                       className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-2 text-xs text-[#25332d]"
                     />
                   </div>
@@ -2700,7 +2377,7 @@ export default function AdminPanel({
           {/* Segmented Sub-navigation */}
           <nav
             aria-label={isFa ? 'زیربخش‌های کاتالوگ و تحلیل' : 'Catalog sub-navigation'}
-            className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#dce4db] bg-white p-2"
+            className="flex flex-nowrap overflow-x-auto scrollbar-none sm:flex-wrap items-center gap-1.5 rounded-2xl border border-[#dce4db] bg-white p-2"
           >
             <button
               type="button"
@@ -2765,6 +2442,17 @@ export default function AdminPanel({
             >
               <Sparkles className="w-4 h-4" />
               <span>{isFa ? `بنرهای صفحه دکور (${heroSlides.length})` : `Hero Banners (${heroSlides.length})`}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCatalogSubTab('site-cms')}
+              className={`min-h-10 flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                catalogSubTab === 'site-cms' ? 'bg-[#304b3d] text-white' : 'text-[#4c5e56] hover:bg-[#f7f6f2]'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              <span>{isFa ? 'تنظیمات سایت، لوگو و صفحات' : 'Site CMS, Logo & Pages'}</span>
             </button>
 
             <button
@@ -3071,10 +2759,11 @@ export default function AdminPanel({
                   <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
+                    maxLength={INPUT_LIMITS.search}
                     placeholder={isFa ? 'جستجوی عنوان، فروشگاه یا متریال...' : 'Search products or store...'}
                     value={productSearch}
                     onChange={(e) => {
-                      setProductSearch(e.target.value);
+                      setProductSearch(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }));
                       setCatalogPage(1);
                     }}
                     className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-2 text-xs text-[#25332d]"
@@ -3388,1242 +3077,17 @@ export default function AdminPanel({
 
           {/* SUB-TAB 2B-2: DYNAMIC CATEGORIES, FILTERS & AR ENGINE BINDING */}
           {catalogSubTab === 'categories' && (
-            <div className="space-y-5">
-              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
-                  <div>
-                    <h3 className="text-sm font-black text-[#25332d] flex items-center gap-2">
-                      <FolderKanban className="w-4 h-4 text-[#304b3d]" />
-                      <span>
-                        {isFa
-                          ? 'مدیریت دسته‌بندی‌های مستقل، فیلترها، هشتگ‌ها و اتصال موتور AR'
-                          : 'Dynamic Categories, Filters, Hashtags & AR Engine Binding'}
-                      </span>
-                    </h3>
-                    <p className="text-xs text-[#64756d] mt-0.5">
-                      {isFa
-                        ? 'هر دسته‌بندی آدرس URL اختصاصی (/dotkala/npv/:slug)، فیلترها و هشتگ‌های مجاز خود را دارد و به یکی از ۴ موتور سه‌بعدی و AR متصل می‌شود.'
-                        : 'Each category gets its own URL (/dotkala/npv/:slug), custom filters, curated hashtags, and binds to one of the 4 3D/AR engines.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openCreateCategoryForm}
-                    className="min-h-10 px-4 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>{isFa ? 'ساخت دسته‌بندی جدید' : 'Create Category'}</span>
-                  </button>
-                </div>
-
-                {catEditorMode !== 'closed' && (
-                  <form
-                    onSubmit={handleSaveCategory}
-                    className="rounded-2xl border border-[#bdd1c3] bg-[#f7f6f2] p-4 sm:p-5 space-y-5"
-                  >
-                    <div className="flex items-center justify-between border-b border-[#dce4db] pb-3">
-                      <h4 className="text-xs font-black text-[#25332d]">
-                        {catEditorMode === 'create'
-                          ? isFa
-                            ? 'ایجاد دسته‌بندی جدید'
-                            : 'Create New Category'
-                          : isFa
-                          ? `ویرایش دسته‌بندی «${catNameFa}»`
-                          : `Edit Category "${catNameEn}"`}
-                      </h4>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCatEditorMode('closed');
-                          setEditingCatId(null);
-                        }}
-                        className="p-1.5 rounded-lg text-[#4c5e56] hover:bg-white cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'نام فارسی دسته *' : 'Persian Name *'}
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={catNameFa}
-                          onChange={(e) => setCatNameFa(e.target.value)}
-                          placeholder={isFa ? 'مثال: پارکت و لمینت' : 'Persian name'}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'نام انگلیسی دسته *' : 'English Name *'}
-                        </span>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          required
-                          value={catNameEn}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCatNameEn(val);
-                            if (catEditorMode === 'create') {
-                              setCatSlug(
-                                val
-                                  .toLowerCase()
-                                  .trim()
-                                  .replace(/[^a-z0-9-]+/g, '-')
-                                  .replace(/^-+|-+$/g, '')
-                              );
-                            }
-                          }}
-                          placeholder="e.g. Hardwood Parquet"
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'شناسه آدرس URL (Slug) *' : 'URL Slug *'}
-                        </span>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          required
-                          value={catSlug}
-                          onChange={(e) =>
-                            setCatSlug(
-                              e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')
-                            )
-                          }
-                          placeholder="parquet-laminate"
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs font-mono text-[#25332d]"
-                        />
-                        {catEditorMode === 'edit' && editingCatId && CORE_BASE_TYPES.includes(editingCatId as BaseProductType) && (
-                          <span className="text-[10px] text-[#304b3d] block leading-relaxed">
-                            {isFa
-                              ? 'تغییر Slug به صورت خودکار به مسیر /dotkala/dotvisionx/... و تمام محصولات این دسته منتقل می‌شود (موتور ۳بعدی محفوظ است).'
-                              : 'Changing slug cascades to /dotkala/dotvisionx/... and existing products automatically while preserving 3D engine.'}
-                          </span>
-                        )}
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="space-y-1 block">
-                          <span className="text-xs font-bold text-[#4c5e56]">{isFa ? 'ترتیب' : 'Order'}</span>
-                          <input
-                            type="number"
-                            min="1"
-                            value={catSortOrder}
-                            onChange={(e) => setCatSortOrder(Number(e.target.value) || 1)}
-                            className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs font-bold text-[#25332d] tabular-nums"
-                          />
-                        </label>
-                        <label className="flex items-center gap-2 pt-6 text-xs font-bold text-[#25332d] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={catIsActive}
-                            onChange={(e) => setCatIsActive(e.target.checked)}
-                          />
-                          <span>{isFa ? 'فعال' : 'Active'}</span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'توضیحات فارسی دسته' : 'Description (FA)'}
-                        </span>
-                        <input
-                          type="text"
-                          value={catDescFa}
-                          onChange={(e) => setCatDescFa(e.target.value)}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'توضیحات انگلیسی دسته' : 'Description (EN)'}
-                        </span>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={catDescEn}
-                          onChange={(e) => setCatDescEn(e.target.value)}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-                    </div>
-
-                    {/* AR & 3D Base Engine Selector */}
-                    <div className="space-y-2">
-                      <span className="text-xs font-black text-[#25332d] block">
-                        {isFa
-                          ? 'اتصال به موتور پردازش سه‌بعدی، انتخاب نهایی و AR (الزامی):'
-                          : 'Bind to 3D / Final Selection / AR Engine (Required):'}
-                      </span>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        {BASE_TYPE_LABELS.map((bt) => {
-                          const selected = catBaseType === bt.id;
-                          const isLockedCoreEngine =
-                            catEditorMode === 'edit' &&
-                            Boolean(editingCatId && CORE_BASE_TYPES.includes(editingCatId as BaseProductType));
-                          return (
-                            <button
-                              key={bt.id}
-                              type="button"
-                              disabled={isLockedCoreEngine}
-                              onClick={() => {
-                                if (isLockedCoreEngine) return;
-                                setCatBaseType(bt.id);
-                                if (catEditorMode === 'create') {
-                                  const defU = getBaseTypeDefaultUnit(bt.id);
-                                  setCatUnitLabelFa(defU.unitFa);
-                                  setCatUnitLabelEn(defU.unitEn);
-                                  setCatMaxOrderQty(defU.defaultMaxQty != null ? String(defU.defaultMaxQty) : '');
-                                }
-                              }}
-                              className={`p-3 rounded-xl border text-start transition-colors ${
-                                isLockedCoreEngine ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
-                              } ${
-                                selected
-                                  ? 'border-[#304b3d] bg-[#edf5ef] text-[#25332d]'
-                                  : 'border-[#dce4db] bg-white text-[#4c5e56] hover:border-[#91ad98]'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 text-xs font-black text-[#25332d]">
-                                <span>{isFa ? bt.fa : bt.en}</span>
-                                <span className="font-mono text-[10px] text-[#304b3d]">{bt.id}</span>
-                              </div>
-                              <p className="text-[11px] text-[#64756d] mt-1">
-                                {isFa ? bt.engineFa : bt.engineEn}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Filters Config */}
-                    <div className="space-y-2 rounded-xl border border-[#dce4db] bg-white p-3.5">
-                      <span className="text-xs font-black text-[#25332d] block">
-                        {isFa ? 'فیلترهای فعال در صفحه این دسته‌بندی:' : 'Active Storefront Filters:'}
-                      </span>
-                      <div className="flex flex-wrap gap-3">
-                        {ALL_CATEGORY_FILTERS.map((flt) => {
-                          const checked = catFilters.includes(flt.key);
-                          return (
-                            <label
-                              key={flt.key}
-                              className="flex items-center gap-2 text-xs text-[#25332d] cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => {
-                                  setCatFilters((prev) =>
-                                    e.target.checked
-                                      ? [...new Set([...prev, flt.key])]
-                                      : prev.filter((k) => k !== flt.key)
-                                  );
-                                }}
-                              />
-                              <span>{isFa ? flt.fa : flt.en}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Pricing Inquiry Layer + Category Units & Max Qty Config */}
-                    <div className="rounded-xl border border-[#dce4db] bg-white p-4 space-y-4">
-                      <div className="space-y-2.5">
-                        <span className="text-xs font-black text-[#25332d] block">
-                          {isFa
-                            ? 'لایه قیمت‌گذاری و استعلام قیمت دسته:'
-                            : 'Category Pricing & Inquiry Mode:'}
-                        </span>
-                        <label className="flex items-start gap-2.5 text-xs text-[#25332d] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            className="mt-0.5"
-                            checked={catPriceInquiryOnly}
-                            onChange={(e) => {
-                              setCatPriceInquiryOnly(e.target.checked);
-                              if (!e.target.checked) setCatShowLastPriceOnInquiry(false);
-                            }}
-                          />
-                          <span>
-                            <strong className="block">
-                              {isFa
-                                ? 'فعال‌سازی دکمه استعلام قیمت (تبدیل قیمت همه کالاهای این دسته به استعلام)'
-                                : 'Convert all product prices in this category to "Price Inquiry" CTA'}
-                            </strong>
-                            <span className="text-[11px] text-[#64756d]">
-                              {isFa
-                                ? 'امکان خرید آنلاین غیرفعال می‌شود و درخواست مشتری به چت مستقیم فروشنده (در صورت داشتن مجوز) یا پنل مدیر کل ارسال خواهد شد.'
-                                : 'Disables direct cart checkout and routes customer requests to Seller chat (if permitted) or Admin.'}
-                            </span>
-                          </span>
-                        </label>
-
-                        {catPriceInquiryOnly && (
-                          <label className="ms-6 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-950 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              className="mt-0.5"
-                              checked={catShowLastPriceOnInquiry}
-                              onChange={(e) => setCatShowLastPriceOnInquiry(e.target.checked)}
-                            />
-                            <span>
-                              <strong className="block">
-                                {isFa
-                                  ? 'نمایش آخرین قیمت ثبت‌شده در کنار پیام استعلام'
-                                  : 'Show last recorded price alongside inquiry notice'}
-                              </strong>
-                              <span className="text-[11px] text-amber-800">
-                                {isFa
-                                  ? 'به مشتری نمایش داده می‌شود که آخرین قیمت ثبت‌شده چقدر بوده و برای دریافت قیمت روز روی دکمه استعلام کلیک کند.'
-                                  : 'Displays a notice showing the previously recorded price before asking user to click inquiry.'}
-                              </span>
-                            </span>
-                          </label>
-                        )}
-                      </div>
-
-                      <div className="border-t border-[#eceee9] pt-3 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'واحد شمارش کالا و سقف تعداد سفارش:' : 'Ordering Unit & Quantity Cap:'}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() => setCatMaxOrderQty('1')}
-                              className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer ${
-                                catMaxOrderQty === '1'
-                                  ? 'bg-[#304b3d] text-white border-[#304b3d]'
-                                  : 'bg-[#f7f6f2] text-[#4c5e56] border-[#dce4db]'
-                              }`}
-                            >
-                              {isFa ? 'تک‌عددی (سقف ۱)' : 'Unique (Max 1)'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCatMaxOrderQty('2')}
-                              className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer ${
-                                catMaxOrderQty === '2'
-                                  ? 'bg-[#304b3d] text-white border-[#304b3d]'
-                                  : 'bg-[#f7f6f2] text-[#4c5e56] border-[#dce4db]'
-                              }`}
-                            >
-                              {isFa ? 'جفتی (سقف ۲)' : 'Pair (Max 2)'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCatMaxOrderQty('')}
-                              className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer ${
-                                catMaxOrderQty === ''
-                                  ? 'bg-[#304b3d] text-white border-[#304b3d]'
-                                  : 'bg-[#f7f6f2] text-[#4c5e56] border-[#dce4db]'
-                              }`}
-                            >
-                              {isFa ? 'نامحدود' : 'Unlimited'}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                          <label className="space-y-1 block">
-                            <span className="text-[11px] font-bold text-[#4c5e56]">
-                              {isFa ? 'واحد شمارش فارسی (مثلاً تخته، رول، مترمربع)' : 'Persian Unit Label'}
-                            </span>
-                            <input
-                              type="text"
-                              value={catUnitLabelFa}
-                              onChange={(e) => setCatUnitLabelFa(e.target.value)}
-                              placeholder="تخته / رول / متر مربع"
-                              className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
-                            />
-                          </label>
-                          <label className="space-y-1 block">
-                            <span className="text-[11px] font-bold text-[#4c5e56]">
-                              {isFa ? 'واحد انگلیسی' : 'English Unit Label'}
-                            </span>
-                            <input
-                              type="text"
-                              dir="ltr"
-                              value={catUnitLabelEn}
-                              onChange={(e) => setCatUnitLabelEn(e.target.value)}
-                              placeholder="Piece / Roll / Sq.m"
-                              className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
-                            />
-                          </label>
-                          <label className="space-y-1 block">
-                            <span className="text-[11px] font-bold text-[#4c5e56]">
-                              {isFa ? 'سقف مجاز در هر سفارش (خالی = نامحدود)' : 'Max Order Qty (empty = unlimited)'}
-                            </span>
-                            <input
-                              type="number"
-                              min="1"
-                              max="1000"
-                              value={catMaxOrderQty}
-                              onChange={(e) => setCatMaxOrderQty(e.target.value)}
-                              placeholder={isFa ? 'مثلاً ۱ برای دستباف یا خالی' : 'Unlimited'}
-                              className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs font-bold text-[#25332d] tabular-nums"
-                            />
-                          </label>
-                        </div>
-
-                        <div className="border-t border-[#eceee9] pt-3">
-                          <label className="flex items-start gap-2.5 text-xs text-[#25332d] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              className="mt-0.5"
-                              checked={catHasSizeVariants}
-                              onChange={(e) => setCatHasSizeVariants(e.target.checked)}
-                            />
-                            <span>
-                              <strong className="block">
-                                {isFa
-                                  ? 'آیا این کالا ممکن است اندازه‌های متفاوت و قیمت متفاوت داشته باشد؟'
-                                  : 'Can products in this category have multiple sizes with different prices?'}
-                              </strong>
-                              <span className="text-[11px] text-[#64756d]">
-                                {isFa
-                                  ? 'با فعال شدن این گزینه، فروشندگان و مدیر کل هنگام ثبت/ویرایش محصولات این دسته می‌توانند جدول سایزها و قیمت‌های متنوع (مثل ۶ متری، ۹ متری، ۱۲ متری) تعریف کنند.'
-                                  : 'Enables dynamic multi-size and multi-price variant rows in product create/edit forms.'}
-                              </span>
-                            </span>
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Materials & Hashtags Config */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {/* Materials */}
-                      <div className="rounded-xl border border-[#dce4db] bg-white p-3.5 space-y-3">
-                        <span className="text-xs font-black text-[#25332d] block">
-                          {isFa ? 'متریال‌های مجاز این دسته:' : 'Category Materials:'}
-                        </span>
-                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                          {catMaterials.map((mat, idx) => (
-                            <div
-                              key={`${mat.value}-${idx}`}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#f7f6f2] border border-[#eceee9] text-xs"
-                            >
-                              <div className="min-w-0 truncate">
-                                <span className="font-bold text-[#25332d]">{mat.labelFa}</span>
-                                <span className="text-[#64756d] mx-1">/</span>
-                                <span className="text-[#4c5e56]">{mat.labelEn}</span>
-                                <span className="text-[10px] font-mono text-[#73847b] ms-2">({mat.value})</span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setCatMaterials((prev) => prev.filter((_, i) => i !== idx))}
-                                className="p-1 text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <input
-                            type="text"
-                            dir="ltr"
-                            placeholder="key (e.g. wool)"
-                            value={newMatValue}
-                            onChange={(e) => setNewMatValue(e.target.value)}
-                            className="min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2 text-[11px]"
-                          />
-                          <input
-                            type="text"
-                            placeholder={isFa ? 'عنوان فارسی' : 'Label FA'}
-                            value={newMatFa}
-                            onChange={(e) => setNewMatFa(e.target.value)}
-                            className="min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2 text-[11px]"
-                          />
-                          <div className="flex gap-1">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              placeholder="Label EN"
-                              value={newMatEn}
-                              onChange={(e) => setNewMatEn(e.target.value)}
-                              className="min-h-8 w-full rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2 text-[11px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const val = newMatValue.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
-                                if (!val || !newMatFa.trim()) return;
-                                setCatMaterials((prev) => [
-                                  ...prev.filter((m) => m.value !== val),
-                                  { value: val, labelFa: newMatFa.trim(), labelEn: newMatEn.trim() || val },
-                                ]);
-                                setNewMatValue('');
-                                setNewMatFa('');
-                                setNewMatEn('');
-                              }}
-                              className="px-2.5 rounded-lg bg-[#304b3d] text-white text-xs font-bold cursor-pointer shrink-0"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Hashtags */}
-                      <div className="rounded-xl border border-[#dce4db] bg-white p-3.5 space-y-3">
-                        <span className="text-xs font-black text-[#25332d] block">
-                          {isFa ? 'هشتگ‌های انحصاری دسته (انتخاب‌شده توسط ادمین):' : 'Curated Category Hashtags:'}
-                        </span>
-                        <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
-                          {catHashtags.map((tag, idx) => (
-                            <span
-                              key={`${tag.fa}-${tag.en}-${idx}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#edf2eb] border border-[#dce4db] text-xs font-bold text-[#25332d]"
-                            >
-                              <span>#{isFa ? tag.fa : tag.en}</span>
-                              <button
-                                type="button"
-                                onClick={() => setCatHashtags((prev) => prev.filter((_, i) => i !== idx))}
-                                className="text-rose-700 hover:text-rose-900 cursor-pointer"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            placeholder={isFa ? 'هشتگ فارسی (بدون #)' : 'Tag FA'}
-                            value={newTagFa}
-                            onChange={(e) => setNewTagFa(e.target.value)}
-                            className="flex-1 min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px]"
-                          />
-                          <input
-                            type="text"
-                            dir="ltr"
-                            placeholder="Tag EN"
-                            value={newTagEn}
-                            onChange={(e) => setNewTagEn(e.target.value)}
-                            className="flex-1 min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const fa = newTagFa.trim().replace(/^#/, '');
-                              const en = newTagEn.trim().replace(/^#/, '');
-                              if (!fa && !en) return;
-                              setCatHashtags((prev) => [...prev, { fa: fa || en, en: en || fa }]);
-                              setNewTagFa('');
-                              setNewTagEn('');
-                            }}
-                            className="px-3 min-h-8 rounded-lg bg-[#304b3d] text-white text-xs font-bold cursor-pointer shrink-0"
-                          >
-                            {isFa ? 'افزودن' : 'Add'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#dce4db]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCatEditorMode('closed');
-                          setEditingCatId(null);
-                        }}
-                        className="min-h-10 px-4 py-2 rounded-xl border border-[#dce4db] bg-white text-xs font-bold text-[#4c5e56] cursor-pointer"
-                      >
-                        {isFa ? 'انصراف' : 'Cancel'}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={catSaving}
-                        className="min-h-10 px-5 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>
-                          {catSaving
-                            ? isFa
-                              ? 'در حال ذخیره...'
-                              : 'Saving...'
-                            : isFa
-                            ? 'ذخیره دسته‌بندی'
-                            : 'Save Category'}
-                        </span>
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {/* Categories List */}
-                <div className="space-y-2.5">
-                  {categories.map((cat) => {
-                    const isCore = CORE_BASE_TYPES.includes(cat.id as BaseProductType);
-                    const baseInfo = BASE_TYPE_LABELS.find((b) => b.id === cat.baseType);
-                    const prodCount = products.filter(
-                      (p) => getEffectiveProductCategorySlug(p, categories) === cat.slug
-                    ).length;
-                    return (
-                      <div
-                        key={cat.id}
-                        className="p-4 rounded-2xl border border-[#dce4db] bg-[#fbfbf9] flex flex-col md:flex-row md:items-center justify-between gap-4"
-                      >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-black text-[#25332d]">{isFa ? cat.nameFa : cat.nameEn}</span>
-                            <span className="font-mono text-[11px] text-[#64756d]" dir="ltr">
-                              /dotkala/dotvisionx/{cat.slug}
-                            </span>
-                            {!cat.isActive && (
-                              <span className="text-[11px] font-bold text-amber-700">
-                                · {isFa ? 'غیرفعال' : 'Inactive'}
-                              </span>
-                            )}
-                            {isCore && (
-                              <span className="text-[11px] font-bold text-[#304b3d]">
-                                · {isFa ? 'هسته سیستم' : 'Core Engine'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#4c5e56] flex flex-wrap items-center gap-3 tabular-nums">
-                            <span>
-                              {isFa ? 'موتور AR:' : 'Engine:'} <strong>{isFa ? baseInfo?.fa : baseInfo?.en}</strong>
-                            </span>
-                            <span>
-                              {isFa ? 'محصولات:' : 'Products:'} <strong>{prodCount}</strong>
-                            </span>
-                            <span>
-                              {isFa ? 'فیلترها:' : 'Filters:'} <strong>{cat.filtersConfig?.length || 0}</strong>
-                            </span>
-                            <span>
-                              {isFa ? 'هشتگ‌ها:' : 'Tags:'} <strong>{cat.hashtags?.length || 0}</strong>
-                            </span>
-                            <span>
-                              {isFa ? 'واحد:' : 'Unit:'} <strong>{cat.unitLabelFa || getBaseTypeDefaultUnit(cat.baseType).unitFa}</strong>
-                            </span>
-                            {cat.maxOrderQty != null && (
-                              <span className="rounded bg-[#edf2eb] px-1.5 py-0.5 font-bold text-[#304b3d]">
-                                {isFa ? `سقف ${cat.maxOrderQty}` : `Max ${cat.maxOrderQty}`}
-                              </span>
-                            )}
-                            {cat.hasSizeVariants && (
-                              <span className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-bold text-blue-800">
-                                {isFa ? 'تنوع سایز/قیمت' : 'Size Variants'}
-                              </span>
-                            )}
-                            {cat.priceInquiryOnly && (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-800">
-                                {isFa
-                                  ? cat.showLastPriceOnInquiry
-                                    ? 'استعلام قیمت (+آخرین قیمت)'
-                                    : 'فقط استعلام قیمت'
-                                  : 'Price Inquiry'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await updateCategory(cat.id, { isActive: !cat.isActive });
-                                triggerFeedback(
-                                  isFa
-                                    ? `دسته «${cat.nameFa}» ${cat.isActive ? 'غیرفعال' : 'فعال'} شد.`
-                                    : `Category ${cat.isActive ? 'disabled' : 'enabled'}.`
-                                );
-                              } catch (err: any) {
-                                triggerFeedback(err?.message || 'Error updating status', true);
-                              }
-                            }}
-                            className={`min-h-9 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                              cat.isActive
-                                ? 'border-[#bdd1c3] bg-[#edf5ef] text-[#285e3c]'
-                                : 'border-[#dce4db] bg-white text-[#64756d]'
-                            }`}
-                          >
-                            {cat.isActive ? (isFa ? 'فعال' : 'Active') : isFa ? 'غیرفعال' : 'Inactive'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openEditCategoryForm(cat)}
-                            className="min-h-9 px-3 py-1.5 rounded-xl border border-[#dce4db] bg-white text-xs font-bold text-[#25332d] hover:border-[#304b3d] flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                            <span>{isFa ? 'ویرایش و فیلترها' : 'Edit'}</span>
-                          </button>
-
-                          {!isCore && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (prodCount > 0) {
-                                  triggerFeedback(
-                                    isFa
-                                      ? `این دسته دارای ${prodCount} محصول است؛ ابتدا محصولات را به دسته دیگری منتقل کنید.`
-                                      : `Category has ${prodCount} products; reassign them first.`,
-                                    true
-                                  );
-                                  return;
-                                }
-                                const ok = await requestAppConfirm({
-                                  title: isFa ? 'حذف دسته‌بندی' : 'Delete Category',
-                                  message: isFa
-                                    ? `آیا از حذف دسته‌بندی «${cat.nameFa}» اطمینان دارید؟`
-                                    : `Delete category "${cat.nameEn}"?`,
-                                  confirmLabel: isFa ? 'حذف' : 'Delete',
-                                  cancelLabel: isFa ? 'انصراف' : 'Cancel',
-                                  isDanger: true,
-                                  isFa,
-                                });
-                                if (!ok) return;
-                                try {
-                                  await deleteCategory(cat.id);
-                                  triggerFeedback(isFa ? 'دسته‌بندی حذف شد.' : 'Category deleted.');
-                                } catch (err: any) {
-                                  triggerFeedback(err?.message || 'Failed to delete category', true);
-                                }
-                              }}
-                              className="min-h-9 p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
-                              title={isFa ? 'حذف دسته' : 'Delete Category'}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <AdminCategoriesTab isFa={isFa} products={products} onFeedback={triggerFeedback} />
           )}
 
           {/* SUB-TAB 2B-3: DYNAMIC HERO SLIDER & PER-BANNER GRADIENT MANAGER */}
           {catalogSubTab === 'banners' && (
-            <div className="space-y-5">
-              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
-                  <div>
-                    <h3 className="text-sm font-black text-[#25332d] flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-[#304b3d]" />
-                      <span>
-                        {isFa
-                          ? 'مدیریت اسلایدر صفحه دکوراسیون و گرادیانت بنرها (DecorHero)'
-                          : 'Dynamic Decor Hero Slider & Gradient Manager'}
-                      </span>
-                    </h3>
-                    <p className="text-xs text-[#64756d] mt-0.5">
-                      {isFa
-                        ? 'اسلایدهای بنر صفحه دکور، لینک مقصد، آپلود مستقیم تصویر و روشن/خاموش یا رنگ گرادیانت هر بنر را مدیریت کنید.'
-                        : 'Manage hero slides, target destinations, local images, and per-banner gradient overlays.'}
-                    </p>
-                  </div>
+            <AdminHeroTab isFa={isFa} onFeedback={triggerFeedback} />
+          )}
 
-                  <button
-                    type="button"
-                    onClick={openCreateBannerForm}
-                    className="min-h-10 px-4 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>{isFa ? 'افزودن اسلاید جدید' : 'Add New Slide'}</span>
-                  </button>
-                </div>
-
-                {bannerEditorMode !== 'closed' && (
-                  <form
-                    onSubmit={handleSaveBanner}
-                    className="rounded-2xl border border-[#bdd1c3] bg-[#f7f6f2] p-4 space-y-4"
-                  >
-                    <div className="flex items-center justify-between pb-2 border-b border-[#dce4db]">
-                      <h4 className="text-xs font-black text-[#25332d]">
-                        {bannerEditorMode === 'create'
-                          ? isFa
-                            ? 'ایجاد اسلاید بنر جدید'
-                            : 'Create New Hero Slide'
-                          : isFa
-                          ? `ویرایش اسلاید: ${bannerTitle}`
-                          : `Edit Slide: ${bannerTitle}`}
-                      </h4>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBannerEditorMode('closed');
-                          setEditingBannerId(null);
-                        }}
-                        className="p-1.5 rounded-lg text-[#64756d] hover:bg-white cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Live Hero Preview */}
-                    <div className="relative isolate min-h-[210px] overflow-hidden rounded-2xl bg-[#263c35] border border-[#dce4db]">
-                      <img
-                        src={bannerPreviewUrl || resolveHeroSlideImage(bannerImageUrl)}
-                        alt=""
-                        className="absolute inset-0 w-full h-full object-cover"
-                      />
-                      {bannerOverlayEnabled && (
-                        <div
-                          className="absolute inset-0"
-                          style={{ background: buildHeroGradientOverlay(bannerOverlayColor) }}
-                        />
-                      )}
-                      <div className="relative flex min-h-[210px] flex-col justify-center px-6 py-6 text-white">
-                        <div className="max-w-lg space-y-2">
-                          {bannerLabel && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[11px] font-bold backdrop-blur">
-                              <Sparkles className="w-3 h-3" />
-                              <span>{bannerLabel}</span>
-                            </span>
-                          )}
-                          <div className="text-xl font-black leading-snug">
-                            {bannerTitle || (isFa ? 'عنوان پیش‌نمایش بنر' : 'Banner Title Preview')}
-                          </div>
-                          {bannerDescription && (
-                            <p className="text-xs text-white/85 leading-relaxed">{bannerDescription}</p>
-                          )}
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-[11px] font-bold text-[#263c35]">
-                            {bannerActionLabel || 'مشاهده'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'برچسب بالای بنر (اختیاری)' : 'Badge Label'}
-                        </span>
-                        <input
-                          type="text"
-                          value={bannerLabel}
-                          onChange={(e) => setBannerLabel(e.target.value)}
-                          placeholder={isFa ? 'مثلاً: پاساژ دکوراسیون dotVisionX' : 'e.g. Featured Collection'}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'عنوان اصلی بنر *' : 'Slide Title *'}
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={bannerTitle}
-                          onChange={(e) => setBannerTitle(e.target.value)}
-                          placeholder={isFa ? 'دنیایی از طرح‌ها، برای فضای زندگی شما' : 'Banner headline'}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-                    </div>
-
-                    <label className="space-y-1 block">
-                      <span className="text-xs font-bold text-[#4c5e56]">
-                        {isFa ? 'توضیح زیر عنوان (اختیاری)' : 'Description'}
-                      </span>
-                      <textarea
-                        rows={2}
-                        value={bannerDescription}
-                        onChange={(e) => setBannerDescription(e.target.value)}
-                        className="w-full rounded-xl border border-[#dce4db] bg-white px-3 py-2 text-xs text-[#25332d] resize-none"
-                      />
-                    </label>
-
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'متن دکمه CTA *' : 'Action Button Label'}
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={bannerActionLabel}
-                          onChange={(e) => setBannerActionLabel(e.target.value)}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
-                        />
-                      </label>
-
-                      <label className="space-y-1 block">
-                        <span className="text-xs font-bold text-[#4c5e56]">
-                          {isFa ? 'نوع مقصد دکمه' : 'Destination Type'}
-                        </span>
-                        <select
-                          value={bannerTargetType}
-                          onChange={(e) => {
-                            const nextType = e.target.value as HeroSlideTargetType;
-                            setBannerTargetType(nextType);
-                            if (nextType === 'studio') setBannerTargetValue('studio');
-                            else if (nextType === 'premade-decor') setBannerTargetValue('premade-decor');
-                            else if (nextType === 'category') setBannerTargetValue('categories');
-                            else setBannerTargetValue('/dotkala/npv');
-                          }}
-                          className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs font-bold text-[#25332d]"
-                        >
-                          <option value="category">{isFa ? 'دسته‌بندی / ویترین محصولات' : 'Category / Catalog'}</option>
-                          <option value="premade-decor">{isFa ? 'دکور آماده (چیدمان فرش)' : 'Premade Decor'}</option>
-                          <option value="studio">{isFa ? 'آتلیه انتخاب نهایی 3D / AR' : '3D / AR Studio'}</option>
-                          <option value="url">{isFa ? 'مسیر یا لینک دلخواه' : 'Custom URL / Path'}</option>
-                        </select>
-                      </label>
-
-                      {bannerTargetType === 'category' ? (
-                        <label className="space-y-1 block">
-                          <span className="text-xs font-bold text-[#4c5e56]">
-                            {isFa ? 'مقصد دسته‌بندی' : 'Target Category'}
-                          </span>
-                          <select
-                            value={bannerTargetValue}
-                            onChange={(e) => setBannerTargetValue(e.target.value)}
-                            className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs font-bold text-[#25332d]"
-                          >
-                            <option value="categories">
-                              {isFa ? 'بخش کل دسته‌بندی‌ها (#categories)' : 'All Categories Section'}
-                            </option>
-                            {categories.map((cat) => (
-                              <option key={cat.slug} value={cat.slug}>
-                                {isFa ? cat.nameFa : cat.nameEn}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : (
-                        <label className="space-y-1 block">
-                          <span className="text-xs font-bold text-[#4c5e56]">
-                            {isFa ? 'مقدار مسیر مقصد' : 'Target Value'}
-                          </span>
-                          <input
-                            type="text"
-                            dir="ltr"
-                            disabled={bannerTargetType === 'studio' || bannerTargetType === 'premade-decor'}
-                            value={bannerTargetValue}
-                            onChange={(e) => setBannerTargetValue(e.target.value)}
-                            placeholder="/dotkala/npv/rug"
-                            className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d] disabled:opacity-60"
-                          />
-                        </label>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-2 items-end">
-                        <label className="space-y-1 block">
-                          <span className="text-xs font-bold text-[#4c5e56]">
-                            {isFa ? 'ترتیب' : 'Order'}
-                          </span>
-                          <input
-                            type="number"
-                            value={bannerSortOrder}
-                            onChange={(e) => setBannerSortOrder(Number(e.target.value))}
-                            className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-white px-3 text-xs text-[#25332d] tabular-nums"
-                          />
-                        </label>
-
-                        <label className="flex items-center gap-2 min-h-10 px-3 rounded-xl border border-[#dce4db] bg-white cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={bannerIsActive}
-                            onChange={(e) => setBannerIsActive(e.target.checked)}
-                          />
-                          <span className="text-xs font-bold text-[#25332d]">{isFa ? 'فعال' : 'Active'}</span>
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Gradient & Image Controls */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {/* Per-Banner Gradient Control */}
-                      <div className="rounded-xl border border-[#dce4db] bg-white p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'تنظیم گرادیانت رنگی روی تصویر این بنر' : 'Per-Banner Gradient Overlay'}
-                          </span>
-                          <label className="flex items-center gap-2 text-xs font-bold text-[#304b3d] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={bannerOverlayEnabled}
-                              onChange={(e) => setBannerOverlayEnabled(e.target.checked)}
-                            />
-                            <span>{bannerOverlayEnabled ? (isFa ? 'گرادیانت روشن' : 'Enabled') : isFa ? 'بدون گرادیانت' : 'Disabled'}</span>
-                          </label>
-                        </div>
-
-                        {bannerOverlayEnabled && (
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <div className="flex items-center gap-2 min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-2.5">
-                              <input
-                                type="color"
-                                value={bannerOverlayColor}
-                                onChange={(e) => setBannerOverlayColor(e.target.value)}
-                                className="w-7 h-6 rounded cursor-pointer border-0 bg-transparent"
-                              />
-                              <input
-                                type="text"
-                                dir="ltr"
-                                value={bannerOverlayColor}
-                                onChange={(e) => setBannerOverlayColor(e.target.value)}
-                                className="w-20 bg-transparent text-xs font-mono text-[#25332d] focus:outline-none"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              {['#14271e', '#1e293b', '#3b241d', '#2b1f3a', '#0f172a'].map((hex) => (
-                                <button
-                                  key={hex}
-                                  type="button"
-                                  onClick={() => setBannerOverlayColor(hex)}
-                                  title={hex}
-                                  className={`w-6 h-6 rounded-full border cursor-pointer ${
-                                    bannerOverlayColor.toLowerCase() === hex ? 'ring-2 ring-[#304b3d] border-white' : 'border-[#dce4db]'
-                                  }`}
-                                  style={{ backgroundColor: hex }}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Image Upload / Preset Selector */}
-                      <div className="rounded-xl border border-[#dce4db] bg-white p-3.5 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'تصویر پس‌زمینه بنر (آپلود محلی یا پیش‌فرض)' : 'Banner Image (Local Storage or Preset)'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => bannerFileInputRef.current?.click()}
-                            className="min-h-8 px-3 py-1 rounded-lg bg-[#304b3d] text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>{isFa ? 'آپلود تصویر از سیستم' : 'Upload File'}</span>
-                          </button>
-                          <input
-                            ref={bannerFileInputRef}
-                            type="file"
-                            accept="image/*"
-                            onChange={handleBannerFileChange}
-                            className="hidden"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {Object.keys(HERO_PRESET_IMAGES).map((presetKey) => (
-                            <button
-                              key={presetKey}
-                              type="button"
-                              onClick={() => {
-                                if (bannerPreviewUrl && bannerPreviewUrl.startsWith('blob:')) {
-                                  URL.revokeObjectURL(bannerPreviewUrl);
-                                }
-                                setBannerSelectedFile(null);
-                                setBannerPreviewUrl(null);
-                                setBannerImageUrl(presetKey);
-                              }}
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                                !bannerSelectedFile && bannerImageUrl === presetKey
-                                  ? 'border-[#304b3d] bg-[#edf5ef] text-[#285e3c]'
-                                  : 'border-[#dce4db] bg-[#f7f6f2] text-[#4c5e56]'
-                              }`}
-                            >
-                              {presetKey === 'preset:beige'
-                                ? isFa
-                                  ? 'دکور بژ پیش‌فرض'
-                                  : 'Preset Beige'
-                                : presetKey === 'preset:ivory'
-                                ? isFa
-                                  ? 'دکور عاجی پیش‌فرض'
-                                  : 'Preset Ivory'
-                                : isFa
-                                ? 'دکور فیروزه‌ای پیش‌فرض'
-                                : 'Preset Teal'}
-                            </button>
-                          ))}
-                        </div>
-
-                        {bannerSelectedFile ? (
-                          <div className="text-[11px] font-bold text-[#285e3c]">
-                            {isFa
-                              ? `فایل آماده آپلود به Storage: ${bannerSelectedFile.name}`
-                              : `Ready to upload: ${bannerSelectedFile.name}`}
-                          </div>
-                        ) : (
-                          <input
-                            type="text"
-                            dir="ltr"
-                            value={bannerImageUrl}
-                            onChange={(e) => setBannerImageUrl(e.target.value)}
-                            placeholder="https://... or preset:beige"
-                            className="w-full min-h-8 rounded-lg border border-[#dce4db] bg-[#f7f6f2] px-2.5 text-[11px] font-mono text-[#25332d]"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#dce4db]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBannerEditorMode('closed');
-                          setEditingBannerId(null);
-                        }}
-                        className="min-h-10 px-4 py-2 rounded-xl border border-[#dce4db] bg-white text-xs font-bold text-[#4c5e56] cursor-pointer"
-                      >
-                        {isFa ? 'انصراف' : 'Cancel'}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={bannerSaving}
-                        className="min-h-10 px-5 py-2 rounded-xl bg-[#304b3d] hover:bg-[#24392e] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>
-                          {bannerSaving
-                            ? isFa
-                              ? 'در حال ذخیره...'
-                              : 'Saving...'
-                            : isFa
-                            ? 'ذخیره اسلاید بنر'
-                            : 'Save Hero Slide'}
-                        </span>
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {/* Slides List */}
-                <div className="space-y-2.5">
-                  {heroSlides.length > 0 ? (
-                    heroSlides.map((slide) => (
-                      <div
-                        key={slide.id}
-                        className="p-3.5 rounded-2xl border border-[#dce4db] bg-[#fbfbf9] flex flex-col md:flex-row md:items-center justify-between gap-4"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="relative w-24 h-14 rounded-xl overflow-hidden shrink-0 border border-[#dce4db] bg-[#263c35]">
-                            <img
-                              src={resolveHeroSlideImage(slide.imageUrl)}
-                              alt=""
-                              className="w-full h-full object-cover"
-                            />
-                            {slide.overlayEnabled !== false && (
-                              <div
-                                className="absolute inset-0"
-                                style={{ background: buildHeroGradientOverlay(slide.overlayColor) }}
-                              />
-                            )}
-                          </div>
-
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="font-mono font-bold text-[#304b3d]">#{slide.sortOrder}</span>
-                              <span className="font-black text-[#25332d]">{slide.title}</span>
-                              {!slide.isActive && (
-                                <span className="text-[11px] font-bold text-amber-700">
-                                  · {isFa ? 'غیرفعال' : 'Inactive'}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-[#64756d] flex flex-wrap items-center gap-3">
-                              <span>
-                                {isFa ? 'دکمه:' : 'CTA:'} <strong>{slide.actionLabel}</strong>
-                              </span>
-                              <span>
-                                {isFa ? 'مقصد:' : 'Target:'} <span className="font-mono">{slide.targetType}:{slide.targetValue}</span>
-                              </span>
-                              <span>
-                                {slide.overlayEnabled !== false
-                                  ? isFa
-                                    ? `گرادیانت روشن (${slide.overlayColor})`
-                                    : `Gradient: ${slide.overlayColor}`
-                                  : isFa
-                                  ? 'بدون گرادیانت'
-                                  : 'No Gradient'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await updateHeroSlide(slide.id, { isActive: !slide.isActive });
-                                triggerFeedback(
-                                  isFa
-                                    ? `اسلاید «${slide.title}» ${slide.isActive ? 'غیرفعال' : 'فعال'} شد.`
-                                    : `Slide ${slide.isActive ? 'hidden' : 'activated'}.`
-                                );
-                              } catch (err: any) {
-                                triggerFeedback(err?.message || 'Error updating slide', true);
-                              }
-                            }}
-                            className={`min-h-9 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                              slide.isActive
-                                ? 'border-[#bdd1c3] bg-[#edf5ef] text-[#285e3c]'
-                                : 'border-[#dce4db] bg-white text-[#64756d]'
-                            }`}
-                          >
-                            {slide.isActive ? (isFa ? 'فعال' : 'Active') : isFa ? 'غیرفعال' : 'Hidden'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openEditBannerForm(slide)}
-                            className="min-h-9 px-3 py-1.5 rounded-xl border border-[#dce4db] bg-white text-xs font-bold text-[#25332d] hover:border-[#304b3d] flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                            <span>{isFa ? 'ویرایش' : 'Edit'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const ok = await requestAppConfirm({
-                                title: isFa ? 'حذف اسلاید بنر' : 'Delete Hero Slide',
-                                message: isFa
-                                  ? `آیا از حذف اسلاید «${slide.title}» مطمئن هستید؟`
-                                  : `Delete slide "${slide.title}"?`,
-                                confirmLabel: isFa ? 'حذف' : 'Delete',
-                                cancelLabel: isFa ? 'انصراف' : 'Cancel',
-                                isDanger: true,
-                                isFa,
-                              });
-                              if (!ok) return;
-                              try {
-                                await deleteHeroSlide(slide.id);
-                                triggerFeedback(isFa ? 'اسلاید بنر حذف شد.' : 'Hero slide deleted.');
-                              } catch (err: any) {
-                                triggerFeedback(err?.message || 'Error deleting slide', true);
-                              }
-                            }}
-                            className="min-h-9 p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
-                            title={isFa ? 'حذف اسلاید' : 'Delete Slide'}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="py-12 text-center text-xs text-[#64756d] border border-dashed border-[#dce4db] rounded-2xl">
-                      {isFa ? 'هنوز اسلاید سفارشی ثبت نشده است.' : 'No hero slides configured yet.'}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+          {/* SUB-TAB 2B-4: SITE CMS, BRAND LOGO, ABOUT & CONTACT PAGES */}
+          {catalogSubTab === 'site-cms' && (
+            <AdminSiteCmsTab isFa={isFa} onFeedback={triggerFeedback} />
           )}
 
           {/* SUB-TAB 2C: ADMIN DIRECT UPLOAD */}
@@ -4713,8 +3177,9 @@ export default function AdminPanel({
                             <span className="text-xs font-bold text-[#4c5e56]">{isFa ? 'نام فارسی محصول *' : 'Title (FA) *'}</span>
                             <input
                               type="text"
+                              maxLength={INPUT_LIMITS.title}
                               value={adminTitleFa}
-                              onChange={(e) => setAdminTitleFa(e.target.value)}
+                              onChange={(e) => setAdminTitleFa(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.title }))}
                               required
                               className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
                             />
@@ -4724,8 +3189,9 @@ export default function AdminPanel({
                             <input
                               type="text"
                               dir="ltr"
+                              maxLength={INPUT_LIMITS.title}
                               value={adminTitleEn}
-                              onChange={(e) => setAdminTitleEn(e.target.value)}
+                              onChange={(e) => setAdminTitleEn(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.title }))}
                               required
                               className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
                             />
@@ -4739,8 +3205,9 @@ export default function AdminPanel({
                             </span>
                             <input
                               type="text"
+                              maxLength={INPUT_LIMITS.unit}
                               value={adminUnitLabelFa}
-                              onChange={(e) => setAdminUnitLabelFa(e.target.value)}
+                              onChange={(e) => setAdminUnitLabelFa(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.unit }))}
                               placeholder={adminCatRules.unitLabelFa}
                               className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
                             />
@@ -4752,8 +3219,9 @@ export default function AdminPanel({
                             <input
                               type="text"
                               dir="ltr"
+                              maxLength={INPUT_LIMITS.unit}
                               value={adminUnitLabelEn}
-                              onChange={(e) => setAdminUnitLabelEn(e.target.value)}
+                              onChange={(e) => setAdminUnitLabelEn(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.unit }))}
                               placeholder={adminCatRules.unitLabelEn}
                               className="w-full min-h-9 rounded-lg border border-[#dce4db] bg-white px-3 text-xs text-[#25332d]"
                             />
@@ -4892,8 +3360,9 @@ export default function AdminPanel({
                     <label className="space-y-1 block">
                       <span className="text-xs font-bold text-[#4c5e56]">{isFa ? 'توضیحات فارسی' : 'Description (FA)'}</span>
                       <textarea
+                        maxLength={INPUT_LIMITS.description}
                         value={adminDescFa}
-                        onChange={(e) => setAdminDescFa(e.target.value)}
+                        onChange={(e) => setAdminDescFa(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.description, allowNewlines: true }))}
                         rows={2}
                         className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 py-2 text-xs text-[#25332d] resize-none"
                       />
@@ -4902,8 +3371,9 @@ export default function AdminPanel({
                       <span className="text-xs font-bold text-[#4c5e56]">{isFa ? 'توضیحات انگلیسی' : 'Description (EN)'}</span>
                       <textarea
                         dir="ltr"
+                        maxLength={INPUT_LIMITS.description}
                         value={adminDescEn}
-                        onChange={(e) => setAdminDescEn(e.target.value)}
+                        onChange={(e) => setAdminDescEn(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.description, allowNewlines: true }))}
                         rows={2}
                         className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 py-2 text-xs text-[#25332d] resize-none"
                       />
@@ -5070,560 +3540,27 @@ export default function AdminPanel({
 
           {/* SUB-TAB 2D: VISITOR ANALYTICS, INTERACTIONS & CLOUD STATUS */}
           {catalogSubTab === 'analytics' && (
-            <div className="space-y-5">
-              {/* Visitor Telemetry Analytics Dashboard */}
-              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#eceee9]">
-                  <div>
-                    <div className="flex items-center gap-2 text-[#304b3d]">
-                      <BarChart3 className="w-5 h-5" />
-                      <h3 className="text-sm font-black text-[#25332d]">
-                        {isFa ? 'آنالیتیکس جامع بازدیدکنندگان سایت (ثبت‌شده در پایگاه‌داده)' : 'Live Website Visitor Analytics'}
-                      </h3>
-                    </div>
-                    <p className="text-xs text-[#64756d] mt-0.5">
-                      {isFa
-                        ? 'پایش دقیق بازدید صفحات، دستگاه کاربران، منبع ورودی، صفحات محصول، غرفه‌ها و لاگ‌های لحظه‌ای (بدون ثبت ربات‌ها).'
-                        : 'Tracks real human page views, unique sessions, devices, top products/stores, and referrers.'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1 rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-1">
-                      {([
-                        { d: 1, labelFa: '۲۴ ساعت', labelEn: '24h' },
-                        { d: 7, labelFa: '۷ روز', labelEn: '7d' },
-                        { d: 30, labelFa: '۳۰ روز', labelEn: '30d' },
-                        { d: 90, labelFa: '۹۰ روز', labelEn: '90d' },
-                      ] as const).map((opt) => (
-                        <button
-                          key={opt.d}
-                          type="button"
-                          onClick={() => setVisitorDays(opt.d)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                            visitorDays === opt.d
-                              ? 'bg-[#304b3d] text-white'
-                              : 'text-[#4c5e56] hover:text-[#25332d]'
-                          }`}
-                        >
-                          {isFa ? opt.labelFa : opt.labelEn}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={visitorLoading}
-                      onClick={() => void loadVisitorAnalytics(visitorDays)}
-                      className="min-h-9 px-3 rounded-xl border border-[#dce4db] bg-[#f7f6f2] hover:bg-[#edf2eb] text-xs font-bold text-[#304b3d] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${visitorLoading ? 'animate-spin' : ''}`} />
-                      <span>{isFa ? 'بروزرسانی' : 'Refresh'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {visitorError && (
-                  <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-bold text-rose-700">
-                    {visitorError}
-                  </div>
-                )}
-
-                {(() => {
-                  const sum = visitorAnalytics?.summary || {
-                    totalViews: 0,
-                    uniqueSessions: 0,
-                    guestViews: 0,
-                    loggedInViews: 0,
-                    todayViews: 0,
-                    todayUniqueSessions: 0,
-                    arViews: 0,
-                  };
-                  const dailySeries: Array<{ day: string; views: number; uniqueVisitors: number }> =
-                    visitorAnalytics?.dailySeries || [];
-                  const maxDailyViews = Math.max(1, ...dailySeries.map((d) => d.views));
-                  const byDevice: Array<{ device: string; count: number }> = visitorAnalytics?.byDevice || [];
-                  const byPageType: Array<{ pageType: string; count: number }> = visitorAnalytics?.byPageType || [];
-                  const topProducts: Array<{
-                    productId: string;
-                    title: string;
-                    imageUrl?: string | null;
-                    sellerName?: string | null;
-                    views: number;
-                    uniqueVisitors: number;
-                  }> = visitorAnalytics?.topProducts || [];
-                  const topStores: Array<{ storeId: string; title: string; views: number }> =
-                    visitorAnalytics?.topStores || [];
-                  const topReferrers: Array<{ referrer: string; count: number }> =
-                    visitorAnalytics?.topReferrers || [];
-                  const recentLogs: Array<any> = visitorAnalytics?.recentLogs || [];
-                  const filteredRecentLogs =
-                    visitorPageFilter === 'all'
-                      ? recentLogs
-                      : recentLogs.filter((r) => r.pageType === visitorPageFilter);
-
-                  const pageTypeLabel = (pt: string) => {
-                    const map: Record<string, string> = {
-                      home: isFa ? 'صفحه اصلی' : 'Home',
-                      catalog: isFa ? 'گالری / دسته‌بندی' : 'Catalog',
-                      product: isFa ? 'صفحه محصول' : 'Product',
-                      store: isFa ? 'صفحه غرفه' : 'Store',
-                      blog: isFa ? 'مجله و وبلاگ' : 'Blog',
-                      cart: isFa ? 'سبد خرید' : 'Cart',
-                      ar: isFa ? 'نمایش زنده AR' : 'AR View',
-                      studio: isFa ? 'شبیه‌ساز سه‌بعدی' : '3D Studio',
-                      about: isFa ? 'درباره ما' : 'About',
-                      contact: isFa ? 'تماس با ما' : 'Contact',
-                      legal: isFa ? 'قوانین' : 'Legal',
-                      dashboard: isFa ? 'پنل کاربری' : 'Dashboard',
-                      other: isFa ? 'سایر' : 'Other',
-                    };
-                    return map[pt] || pt;
-                  };
-
-                  return (
-                    <>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                          <span className="text-[11px] text-[#64756d] block">
-                            {isFa ? `کل بازدید (${visitorDays} روز)` : `Page Views (${visitorDays}d)`}
-                          </span>
-                          <div className="text-xl font-black text-[#25332d] mt-1 tabular-nums">
-                            {Number(sum.totalViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                          </div>
-                        </div>
-                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                          <span className="text-[11px] text-[#64756d] block">
-                            {isFa ? 'بازدیدکنندگان یکتا' : 'Unique Visitors'}
-                          </span>
-                          <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">
-                            {Number(sum.uniqueSessions).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                          </div>
-                        </div>
-                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                          <span className="text-[11px] text-[#64756d] block">
-                            {isFa ? 'بازدید ۲۴ ساعت اخیر' : 'Last 24h Views'}
-                          </span>
-                          <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">
-                            {Number(sum.todayViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}{' '}
-                            <span className="text-[11px] font-bold text-[#64756d]">
-                              ({Number(sum.todayUniqueSessions).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'یکتا' : 'uniq'})
-                            </span>
-                          </div>
-                        </div>
-                        <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                          <span className="text-[11px] text-[#64756d] block">
-                            {isFa ? 'میهمان / اعضای واردشده' : 'Guest / Logged-in'}
-                          </span>
-                          <div className="text-sm font-black text-[#25332d] mt-1.5 tabular-nums">
-                            {Number(sum.guestViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')} /{' '}
-                            <span className="text-[#304b3d]">
-                              {Number(sum.loggedInViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="p-3.5 rounded-xl bg-[#edf5ef] border border-[#bdd1c3]">
-                          <span className="text-[11px] text-[#304b3d] block">
-                            {isFa ? 'اجرای نمایش زنده (AR)' : 'Live AR Views'}
-                          </span>
-                          <div className="text-xl font-black text-[#25332d] mt-1 tabular-nums">
-                            {Number(sum.arViews).toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Daily Trend & Breakdowns */}
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                        <div className="lg:col-span-6 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
-                          <div className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'روند روزانه بازدیدها و کاربران یکتا' : 'Daily Visits & Unique Visitors'}
-                          </div>
-                          {dailySeries.length > 0 ? (
-                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                              {dailySeries.map((item) => (
-                                <div key={item.day} className="space-y-1">
-                                  <div className="flex items-center justify-between text-[11px] tabular-nums">
-                                    <span className="font-mono text-[#4c5e56]">{item.day}</span>
-                                    <span className="font-bold text-[#25332d]">
-                                      {item.views} {isFa ? 'بازدید' : 'views'} · {item.uniqueVisitors} {isFa ? 'نفر یکتا' : 'unique'}
-                                    </span>
-                                  </div>
-                                  <div className="h-2 w-full rounded-full bg-[#e6ebe4] overflow-hidden">
-                                    <div
-                                      className="h-full bg-[#304b3d] rounded-full"
-                                      style={{ width: `${Math.max(4, Math.round((item.views / maxDailyViews) * 100))}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="py-8 text-center text-xs text-[#64756d]">
-                              {isFa ? 'در این بازه زمانی هنوز بازدیدی ثبت نشده است.' : 'No visits recorded in this window.'}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="lg:col-span-3 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
-                          <div className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'نوع دستگاه و منابع ورود' : 'Devices & Referrers'}
-                          </div>
-                          <div className="space-y-1.5">
-                            {byDevice.map((d) => {
-                              const pct = sum.totalViews > 0 ? Math.round((d.count / sum.totalViews) * 100) : 0;
-                              const label =
-                                d.device === 'mobile'
-                                  ? isFa ? 'موبایل' : 'Mobile'
-                                  : d.device === 'tablet'
-                                  ? isFa ? 'تبلت' : 'Tablet'
-                                  : isFa ? 'دسکتاپ' : 'Desktop';
-                              return (
-                                <div key={d.device} className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-[#eceee9] tabular-nums">
-                                  <span className="font-bold text-[#25332d]">{label}</span>
-                                  <span className="text-[#304b3d] font-bold">{d.count} ({pct}%)</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div className="pt-2 border-t border-[#eceee9] space-y-1">
-                            <span className="text-[11px] font-bold text-[#64756d] block">
-                              {isFa ? 'برترین مبدا ورود:' : 'Top Referrers:'}
-                            </span>
-                            {topReferrers.slice(0, 5).map((r) => (
-                              <div key={r.referrer} className="flex items-center justify-between text-[11px] tabular-nums">
-                                <span className="truncate font-mono text-[#4c5e56] max-w-[140px]">{r.referrer}</span>
-                                <span className="font-bold text-[#25332d]">{r.count}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="lg:col-span-3 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
-                          <div className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'توزیع صفحات پربازدید' : 'Views by Section'}
-                          </div>
-                          <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                            {byPageType.map((pt) => (
-                              <div key={pt.pageType} className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-[#eceee9] tabular-nums">
-                                <span className="font-bold text-[#25332d]">{pageTypeLabel(pt.pageType)}</span>
-                                <span className="font-black text-[#304b3d]">{pt.count}</span>
-                              </div>
-                            ))}
-                            {byPageType.length === 0 && (
-                              <div className="text-[11px] text-[#64756d] py-4 text-center">
-                                {isFa ? 'داده‌ای ثبت نشده است' : 'No data'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Top Viewed Products & Stores */}
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
-                          <div className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'پربازدیدترین محصولات بر اساس لاگ بازدیدکننده' : 'Top Viewed Products'}
-                          </div>
-                          <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                            {topProducts.map((tp) => (
-                              <div key={tp.productId} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-[#eceee9] text-xs">
-                                <div className="min-w-0">
-                                  <div className="font-bold text-[#25332d] truncate">{tp.title}</div>
-                                  {tp.sellerName && (
-                                    <div className="text-[10px] text-[#64756d] truncate">{tp.sellerName}</div>
-                                  )}
-                                </div>
-                                <div className="shrink-0 text-[11px] font-bold text-[#304b3d] tabular-nums">
-                                  {tp.views} {isFa ? 'بازدید' : 'views'} · {tp.uniqueVisitors} {isFa ? 'یکتا' : 'uniq'}
-                                </div>
-                              </div>
-                            ))}
-                            {topProducts.length === 0 && (
-                              <div className="text-[11px] text-[#64756d] py-6 text-center">
-                                {isFa ? 'هنوز بازدید محصولی ثبت نشده است.' : 'No product views yet.'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-2.5">
-                          <div className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'پربازدیدترین غرفه‌ها و فروشگاه‌ها' : 'Top Viewed Stores'}
-                          </div>
-                          <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                            {topStores.map((ts) => (
-                              <div key={ts.storeId} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-[#eceee9] text-xs">
-                                <span className="font-bold text-[#25332d] truncate">{ts.title}</span>
-                                <span className="shrink-0 text-[11px] font-bold text-[#304b3d] tabular-nums">
-                                  {ts.views} {isFa ? 'بازدید' : 'views'}
-                                </span>
-                              </div>
-                            ))}
-                            {topStores.length === 0 && (
-                              <div className="text-[11px] text-[#64756d] py-6 text-center">
-                                {isFa ? 'هنوز بازدید غرفه‌ای ثبت نشده است.' : 'No store views yet.'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Recent Live Visitor Logs */}
-                      <div className="rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-4 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-black text-[#25332d]">
-                            {isFa ? 'فهرست آخرین بازدیدکنندگان و صفحات دیده‌شده' : 'Recent Visitor Activity Log'}
-                          </span>
-                          <select
-                            value={visitorPageFilter}
-                            onChange={(e) => setVisitorPageFilter(e.target.value)}
-                            className="min-h-8 rounded-lg border border-[#dce4db] bg-white px-2.5 text-[11px] font-bold text-[#25332d]"
-                          >
-                            <option value="all">{isFa ? 'همه بخش‌ها' : 'All Pages'}</option>
-                            {byPageType.map((pt) => (
-                              <option key={pt.pageType} value={pt.pageType}>
-                                {pageTypeLabel(pt.pageType)} ({pt.count})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="overflow-x-auto max-h-72 overflow-y-auto">
-                          <table className="w-full text-[11px] text-right">
-                            <thead className="bg-[#f0f3ef] text-[#4c5e56] sticky top-0">
-                              <tr>
-                                <th className="p-2 font-bold">{isFa ? 'زمان' : 'Time'}</th>
-                                <th className="p-2 font-bold">{isFa ? 'بخش / عنوان' : 'Page / Title'}</th>
-                                <th className="p-2 font-bold">{isFa ? 'مسیر URL' : 'Path'}</th>
-                                <th className="p-2 font-bold">{isFa ? 'بازدیدکننده' : 'Visitor'}</th>
-                                <th className="p-2 font-bold">{isFa ? 'دستگاه / مرورگر' : 'Device'}</th>
-                                <th className="p-2 font-bold">{isFa ? 'مبدا' : 'Referrer'}</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#eceee9] bg-white">
-                              {filteredRecentLogs.map((log) => (
-                                <tr key={log.id} className="hover:bg-[#fbfbf9]">
-                                  <td className="p-2 whitespace-nowrap text-[#64756d] tabular-nums">
-                                    {log.createdAt
-                                      ? new Date(log.createdAt).toLocaleString(isFa ? 'fa-IR' : 'en-US', {
-                                          month: 'short',
-                                          day: 'numeric',
-                                          hour: '2-digit',
-                                          minute: '2-digit',
-                                        })
-                                      : '-'}
-                                  </td>
-                                  <td className="p-2">
-                                    <span className="font-bold text-[#304b3d]">{pageTypeLabel(log.pageType)}</span>
-                                    {log.entityTitle && (
-                                      <span className="block text-[10px] text-[#64756d] truncate max-w-[180px]">
-                                        {log.entityTitle}
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-2 font-mono text-[10px] text-[#4c5e56] max-w-[180px] truncate" dir="ltr">
-                                    {log.path}
-                                  </td>
-                                  <td className="p-2 whitespace-nowrap">
-                                    {log.userName ? (
-                                      <span className="font-bold text-[#25332d]">
-                                        {log.userName} ({log.userRole})
-                                      </span>
-                                    ) : (
-                                      <span className="text-[#64756d] font-mono">
-                                        {isFa ? 'میهمان' : 'Guest'} · {String(log.sessionId).slice(0, 10)}
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-2 whitespace-nowrap text-[#4c5e56]">
-                                    {log.deviceType} · {log.osName} / {log.browserName}
-                                  </td>
-                                  <td className="p-2 font-mono text-[10px] text-[#64756d]">{log.referrerHost}</td>
-                                </tr>
-                              ))}
-                              {filteredRecentLogs.length === 0 && (
-                                <tr>
-                                  <td colSpan={6} className="p-6 text-center text-[#64756d]">
-                                    {isFa ? 'رکورد بازدیدی برای نمایش وجود ندارد.' : 'No visitor log entries yet.'}
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-                <div className="md:col-span-7 rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                  <div className="flex items-center gap-2 text-[#304b3d]">
-                    <TrendingUp className="w-5 h-5" />
-                    <h3 className="text-sm font-black text-[#25332d]">
-                      {isFa ? 'شاخص‌های کلیدی تعامل و بازدید' : 'Platform Engagement KPIs'}
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db] text-center">
-                      <span className="text-[11px] text-[#64756d] block">{isFa ? 'کل تعاملات' : 'Interactions'}</span>
-                      <div className="text-xl font-black text-[#25332d] mt-1 tabular-nums">{totalInteractions}</div>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db] text-center">
-                      <span className="text-[11px] text-[#64756d] block">{isFa ? 'تعداد محصولات' : 'Products'}</span>
-                      <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">{products.length}</div>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-[#f7f6f2] border border-[#dce4db] text-center">
-                      <span className="text-[11px] text-[#64756d] block">{isFa ? 'فروشگاه‌های فعال' : 'Active Stores'}</span>
-                      <div className="text-xl font-black text-[#304b3d] mt-1 tabular-nums">{sellersList.length}</div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 pt-2">
-                    <span className="text-xs font-bold text-[#4c5e56] block">
-                      {isFa ? 'هشتگ‌های پربازدید کاربران:' : 'Top User Hashtags:'}
-                    </span>
-                    <div className="space-y-2 max-h-48 overflow-y-auto">
-                      {sortedTags.map(([tag, count]) => {
-                        const pct = Math.min(100, (count / (totalInteractions || 1)) * 100);
-                        return (
-                          <div key={tag} className="space-y-1 rounded-xl border border-[#eceee9] bg-[#fbfbf9] p-2.5">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-bold text-[#25332d]">#{tag}</span>
-                              <span className="text-[#64756d] tabular-nums">
-                                {count} {isFa ? 'تعامل' : 'hits'}
-                              </span>
-                            </div>
-                            <div className="w-full bg-[#e6ebe4] h-1.5 rounded-full overflow-hidden">
-                              <div className="h-full bg-[#304b3d]" style={{ width: `${Math.max(8, pct)}%` }} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {sortedTags.length === 0 && (
-                        <div className="text-xs text-[#64756d] text-center py-6">
-                          {isFa ? 'هنوز تعاملی ثبت نشده است.' : 'No hashtag interactions logged yet.'}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Accurate PostgreSQL & Local Storage Status */}
-                <div className="md:col-span-5 rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                  <div className="flex items-center gap-2 text-[#304b3d]">
-                    <Database className="w-5 h-5" />
-                    <h3 className="text-sm font-black text-[#25332d]">
-                      {isFa ? 'زیرساخت PostgreSQL و فضای فایل محلی' : 'PostgreSQL & Local Media Infrastructure'}
-                    </h3>
-                  </div>
-
-                  <p className="text-xs text-[#64756d] leading-relaxed">
-                    {isFa
-                      ? 'احراز هویت، نشست‌ها، کاتالوگ، سفارش‌ها و کدهای OTP روی PostgreSQL و تصاویر باینری روی دیسک سرور (مسیر /media) نگهداری می‌شوند.'
-                      : 'Auth, sessions, catalog, orders, and OTP challenges run on PostgreSQL with binary media stored in /media (APP_DATA_DIR/uploads).'}
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="p-3 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                      <span className="text-[11px] text-[#64756d] block">{isFa ? 'مسیر ذخیره رسانه:' : 'Media Route:'}</span>
-                      <span className="font-bold text-[#25332d] font-mono">/media/uploads</span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-[#f7f6f2] border border-[#dce4db]">
-                      <span className="text-[11px] text-[#64756d] block">{isFa ? 'تصاویر روی دیسک سرور:' : 'Local Media Items:'}</span>
-                      <span className="font-bold text-[#304b3d] tabular-nums">
-                        {products.filter((p) => p.imageUrl && p.imageUrl.startsWith('/media/')).length}{' '}
-                        {isFa ? 'تصویر' : 'items'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 font-mono text-[11px]">
-                    {['LOCAL_AUTH_MODE', 'VITE_LOCAL_AUTH', 'KAFPOOSH_DB_HOST', 'APP_DATA_DIR'].map((key) => (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between p-2 bg-[#f7f6f2] border border-[#dce4db] rounded-xl"
-                      >
-                        <span className="text-[#25332d]">{key}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(key)}
-                          className="p-1 rounded hover:bg-white text-[#4c5e56] cursor-pointer"
-                        >
-                          {copiedId === key ? <Check className="w-3.5 h-3.5 text-[#285e3c]" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Granular Product Stats */}
-              <div className="rounded-2xl border border-[#dce4db] bg-white p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <h3 className="text-sm font-black text-[#25332d] flex items-center gap-2">
-                    <Eye className="w-4 h-4 text-[#304b3d]" />
-                    <span>{isFa ? 'آمار بازدید و شبیه‌سازی به تفکیک کالا' : 'Per-Product Interaction Metrics'}</span>
-                  </h3>
-                  <input
-                    type="text"
-                    placeholder={isFa ? 'جستجوی محصول...' : 'Search product...'}
-                    value={productSearch}
-                    onChange={(e) => setProductSearch(e.target.value)}
-                    className="min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d] w-full sm:w-64"
-                  />
-                </div>
-
-                <div className="space-y-2 max-h-[38vh] overflow-y-auto">
-                  {filteredProducts.map((prod) => {
-                    const stats = productVisits[prod.id] || { total: 0, click: 0, simulate: 0, favorite: 0 };
-                    return (
-                      <div
-                        key={prod.id}
-                        className="p-3 rounded-xl border border-[#dce4db] bg-[#fbfbf9] flex flex-col md:flex-row md:items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-[#f7f6f2] border border-[#dce4db] flex items-center justify-center">
-                            {prod.imageUrl ? (
-                              <img src={prod.imageUrl} alt="" className="w-full h-full object-cover" />
-                            ) : (
-                              <ImageIcon className="w-4 h-4 text-[#84958c]" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-[#25332d] truncate">
-                              {isFa ? prod.titleFa : prod.titleEn}
-                            </div>
-                            <span className="text-[11px] text-[#64756d]">
-                              {prod.category} · {prod.material}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-4 gap-2 text-center shrink-0 tabular-nums">
-                          <div className="px-2.5 py-1.5 rounded-lg bg-white border border-[#dce4db]">
-                            <span className="text-[10px] text-[#64756d] block">{isFa ? 'کل' : 'Total'}</span>
-                            <span className="text-xs font-black text-[#25332d]">{stats.total}</span>
-                          </div>
-                          <div className="px-2.5 py-1.5 rounded-lg bg-white border border-[#dce4db]">
-                            <span className="text-[10px] text-[#64756d] block">{isFa ? 'کلیک' : 'Clicks'}</span>
-                            <span className="text-xs font-black text-[#304b3d]">{stats.click}</span>
-                          </div>
-                          <div className="px-2.5 py-1.5 rounded-lg bg-white border border-[#dce4db]">
-                            <span className="text-[10px] text-[#64756d] block">{isFa ? 'شبیه‌سازی' : '3D'}</span>
-                            <span className="text-xs font-black text-[#304b3d]">{stats.simulate}</span>
-                          </div>
-                          <div className="px-2.5 py-1.5 rounded-lg bg-white border border-[#dce4db]">
-                            <span className="text-[10px] text-[#64756d] block">{isFa ? 'علاقه' : 'Favs'}</span>
-                            <span className="text-xs font-black text-[#304b3d]">{stats.favorite}</span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <AdminAnalyticsTab
+              isFa={isFa}
+              visitorDays={visitorDays}
+              onChangeVisitorDays={setVisitorDays}
+              visitorAnalytics={visitorAnalytics}
+              visitorLoading={visitorLoading}
+              visitorError={visitorError}
+              onRefreshVisitorAnalytics={loadVisitorAnalytics}
+              visitorPageFilter={visitorPageFilter}
+              onChangeVisitorPageFilter={setVisitorPageFilter}
+              totalInteractions={totalInteractions}
+              products={products}
+              sellersList={sellersList}
+              sortedTags={sortedTags}
+              copiedId={copiedId}
+              onCopyEnvKey={handleCopy}
+              productSearch={productSearch}
+              onChangeProductSearch={setProductSearch}
+              filteredProducts={filteredProducts}
+              productVisits={productVisits}
+            />
           )}
 
           {/* SUB-TAB 2E: POSTGRESQL & MEDIA STORAGE MAINTENANCE + BACKUP TOOLS */}
@@ -5979,8 +3916,9 @@ export default function AdminPanel({
                   <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
+                    maxLength={INPUT_LIMITS.search}
                     value={logSearchQuery}
-                    onChange={(e) => setLogSearchQuery(e.target.value)}
+                    onChange={(e) => setLogSearchQuery(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') loadServerLogsData();
                     }}
@@ -6390,8 +4328,9 @@ export default function AdminPanel({
                     </h4>
                     <input
                       type="search"
+                      maxLength={INPUT_LIMITS.search}
                       value={oversightStoreQuery}
-                      onChange={(e) => setOversightStoreQuery(e.target.value)}
+                      onChange={(e) => setOversightStoreQuery(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.search }))}
                       placeholder={isFa ? 'فیلتر نام غرفه یا ایمیل...' : 'Filter store...'}
                       className="min-h-9 w-full sm:w-64 rounded-xl border border-[#dce4db] bg-[#f7f6f2] px-3 text-xs text-[#25332d]"
                     />
@@ -6743,10 +4682,10 @@ export default function AdminPanel({
                 rows={4}
                 required
                 minLength={4}
-                maxLength={1000}
+                maxLength={INPUT_LIMITS.message}
                 autoFocus
                 value={rejectReasonDraft}
-                onChange={(e) => setRejectReasonDraft(e.target.value)}
+                onChange={(e) => setRejectReasonDraft(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.message, allowNewlines: true }))}
                 placeholder={
                   isFa
                     ? 'توضیح دهید فروشنده دقیقاً چه بخش‌هایی را باید اصلاح کند تا محصول تایید شود...'
@@ -6933,8 +4872,9 @@ export default function AdminPanel({
               </span>
               <textarea
                 rows={3}
+                maxLength={INPUT_LIMITS.description}
                 value={banReasonDraft}
-                onChange={(e) => setBanReasonDraft(e.target.value)}
+                onChange={(e) => setBanReasonDraft(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.description, allowNewlines: true }))}
                 placeholder={isFa ? 'مثال: ارسال نظرات اسپم یا تخلف در ثبت سفارش...' : 'Reason shown to user...'}
                 className="w-full rounded-xl border border-[#dce4db] bg-[#f7f6f2] p-3 text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d] resize-none"
               />
@@ -7013,9 +4953,10 @@ export default function AdminPanel({
               <textarea
                 rows={4}
                 required
+                maxLength={INPUT_LIMITS.message}
                 autoFocus
                 value={directMsgDraft}
-                onChange={(e) => setDirectMsgDraft(e.target.value)}
+                onChange={(e) => setDirectMsgDraft(sanitizeTypedInput(e.target.value, { maxLength: INPUT_LIMITS.message, allowNewlines: true }))}
                 placeholder={
                   isFa
                     ? 'پیام خود را بنویسید؛ در ویجت گفتگوی مشتری نمایش داده خواهد شد...'

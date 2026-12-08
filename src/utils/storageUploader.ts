@@ -8,7 +8,7 @@ export interface StorageUploadOptions {
   maxBytes?: number;
   maxDimension?: number;
   quality?: number;
-  category?: 'catalog' | 'chat-attachment';
+  category?: 'catalog' | 'chat-attachment' | 'review-attachment';
   onProgress?: (percent: number) => void;
 }
 
@@ -300,7 +300,7 @@ async function runChunkedSessionUpload(
   bytes: Uint8Array,
   totalSha256: string | null,
   chunkSize: number,
-  category: 'catalog' | 'chat-attachment',
+  category: 'catalog' | 'chat-attachment' | 'review-attachment',
   onProgress?: (percent: number) => void
 ): Promise<string> {
   const totalSize = bytes.byteLength;
@@ -403,28 +403,39 @@ export async function uploadImageWithDetails(
 
   if (!localAuthMode) throw new Error('فضای ذخیره‌سازی محلی فعال نیست.');
 
-  const category: 'catalog' | 'chat-attachment' = options.category === 'chat-attachment' ? 'chat-attachment' : 'catalog';
+  const category: 'catalog' | 'chat-attachment' | 'review-attachment' =
+    options.category === 'chat-attachment'
+      ? 'chat-attachment'
+      : options.category === 'review-attachment'
+        ? 'review-attachment'
+        : 'catalog';
   const effectiveMaxBytes =
     category === 'chat-attachment'
       ? Math.min(options.maxBytes ?? 1024 * 1024, 1024 * 1024)
-      : (options.maxBytes ?? MAX_FILE_SIZE_BYTES);
+      : category === 'review-attachment'
+        ? Math.min(options.maxBytes ?? 2 * 1024 * 1024, 2 * 1024 * 1024)
+        : (options.maxBytes ?? MAX_FILE_SIZE_BYTES);
 
   options.onProgress?.(8);
   let compressed = await compressImageToBlob(imageOrFile, {
-    maxDimension: options.maxDimension ?? (category === 'chat-attachment' ? 1280 : 2560),
-    quality: options.quality ?? (category === 'chat-attachment' ? 0.84 : 0.92),
+    maxDimension: options.maxDimension ?? (category === 'catalog' ? 2560 : 1280),
+    quality: options.quality ?? (category === 'catalog' ? 0.92 : 0.84),
     targetMaxSizeBytes: effectiveMaxBytes,
   });
-  if (category === 'chat-attachment' && compressed.blob.size > 1024 * 1024) {
+  if ((category === 'chat-attachment' || category === 'review-attachment') && compressed.blob.size > effectiveMaxBytes) {
     compressed = await compressImageToBlob(compressed.blob, {
-      maxDimension: 900,
+      maxDimension: category === 'chat-attachment' ? 900 : 1080,
       quality: 0.72,
       mimeType: 'image/jpeg',
-      targetMaxSizeBytes: 1024 * 1024,
+      targetMaxSizeBytes: effectiveMaxBytes,
     });
   }
-  if (category === 'chat-attachment' && compressed.blob.size > 1024 * 1024) {
-    throw new Error('حجم تصویر پس از فشرده‌سازی همچنان بیش از ۱ مگابایت است.');
+  if ((category === 'chat-attachment' || category === 'review-attachment') && compressed.blob.size > effectiveMaxBytes) {
+    throw new Error(
+      category === 'chat-attachment'
+        ? 'حجم تصویر در چت نباید بیشتر از ۱ مگابایت باشد.'
+        : 'حجم تصویر نظر نباید بیشتر از ۲ مگابایت باشد.'
+    );
   }
   options.onProgress?.(20);
 

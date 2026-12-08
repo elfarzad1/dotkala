@@ -14,11 +14,12 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Store,
   X,
 } from 'lucide-react';
 import { useAuthSession, useCatalog } from '../contexts/AuthContext';
-import { isProductPubliclyVisible } from '../utils/productVisibility';
+import { getEffectiveStockStatus, isProductPubliclyVisible } from '../utils/productVisibility';
 import { storePath } from '../utils/productPath';
 import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { Category, Language } from '../types';
@@ -37,6 +38,14 @@ import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import SEO from './SEO';
 import ResponsiveImage from './common/ResponsiveImage';
+import { INPUT_LIMITS, sanitizeTypedInput } from '../utils/inputSanitizer';
+import {
+  COLOR_FILTER_OPTIONS,
+  computeCatalogFacetCounts,
+  computeCatalogPriceBounds,
+  filterAndSortCatalogProducts,
+} from '../utils/catalogFilters';
+import { searchStorefrontCatalog } from '../utils/searchEngine';
 
 interface MarketplaceCatalogProps {
   category: Category;
@@ -51,18 +60,6 @@ interface MarketplaceCatalogProps {
   storefront?: UserProfile;
   onOpenTool?: (category: Category) => void;
 }
-
-const COLOR_FILTER_OPTIONS = [
-  { value: 'red', fa: 'سرخ / قرمز', en: 'Red' },
-  { value: 'cream', fa: 'کرم / بژ', en: 'Cream / Beige' },
-  { value: 'blue', fa: 'لاجورد / آبی', en: 'Blue' },
-  { value: 'gold', fa: 'طلایی', en: 'Gold' },
-  { value: 'gray', fa: 'طوسی / دودی', en: 'Gray' },
-  { value: 'green', fa: 'سبز / زمرد', en: 'Green' },
-  { value: 'white', fa: 'سفید / مرمر', en: 'White' },
-  { value: 'black', fa: 'مشکی', en: 'Black' },
-  { value: 'brown', fa: 'قهوه‌ای / چوبی', en: 'Brown' },
-];
 
 const PAGE_SIZE = 12;
 
@@ -161,6 +158,9 @@ export default function MarketplaceCatalog({
   const [selectedHashtag, setSelectedHashtag] = useState('');
   const [minWidth, setMinWidth] = useState('');
   const [minHeight, setMinHeight] = useState('');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [minPriceFilter, setMinPriceFilter] = useState<number | null>(null);
+  const [maxPriceFilter, setMaxPriceFilter] = useState<number | null>(null);
   const [isFiltersExpanded, setIsFiltersExpanded] = useState<boolean>(false);
 
   const catalogSectionRef = useRef<HTMLDivElement | null>(null);
@@ -379,58 +379,155 @@ export default function MarketplaceCatalog({
     [selection?.products]
   );
 
+  const categoryScopedProducts = useMemo(
+    () =>
+      approvedProducts.filter((product) =>
+        storefront && !storeCategory
+          ? true
+          : doesProductMatchCategory(product, String(storeCategory || category), categories)
+      ),
+    [approvedProducts, storefront, storeCategory, category, categories]
+  );
+
+  const facetCounts = useMemo(
+    () => computeCatalogFacetCounts(categoryScopedProducts),
+    [categoryScopedProducts]
+  );
+
+  const priceBounds = useMemo(
+    () => computeCatalogPriceBounds(categoryScopedProducts, authStoreCollections),
+    [categoryScopedProducts, authStoreCollections]
+  );
+
   // Filtered products list
-  const filtered = useMemo(() => {
-    const query = debouncedSearch.trim().toLocaleLowerCase();
-    const minW = minWidth ? Number(minWidth) : null;
-    const minH = minHeight ? Number(minHeight) : null;
-    const colorLower = selectedColor.toLowerCase();
-    const materialLower = selectedMaterial.toLowerCase();
-    const hashtagLower = selectedHashtag.replace(/^#/, '').toLowerCase();
+  const filtered = useMemo(
+    () =>
+      filterAndSortCatalogProducts(
+        categoryScopedProducts,
+        {
+          search: debouncedSearch,
+          sellerIds: storefront ? undefined : selectedSellerIdSet,
+          weave,
+          color: selectedColor,
+          material: selectedMaterial,
+          hashtag: selectedHashtag,
+          minWidth: minWidth ? Number(minWidth) : null,
+          minHeight: minHeight ? Number(minHeight) : null,
+          minPrice: minPriceFilter,
+          maxPrice: maxPriceFilter,
+          inStockOnly,
+          collectionProductIds: selectedCollectionProductIdSet,
+          sort,
+        },
+        authStoreCollections
+      ),
+    [
+      categoryScopedProducts,
+      storefront,
+      selectedSellerIdSet,
+      weave,
+      selectedColor,
+      selectedMaterial,
+      selectedHashtag,
+      minWidth,
+      minHeight,
+      minPriceFilter,
+      maxPriceFilter,
+      inStockOnly,
+      selectedCollectionProductIdSet,
+      debouncedSearch,
+      sort,
+      authStoreCollections,
+    ]
+  );
 
-    const result = approvedProducts.filter(product => {
-      const categoryMatches = storefront && !storeCategory
-        ? true
-        : doesProductMatchCategory(product, String(storeCategory || category), categories);
-      const brandMatches = storefront || selectedSellerIdSet.size === 0 || selectedSellerIdSet.has(product.sellerId);
-      const searchMatches = !query || [product.titleFa, product.titleEn, product.sellerName, product.sellerNameEn, product.material, ...(product.tags || [])].some(value => value?.toLocaleLowerCase().includes(query));
-      const description = weave ? [product.titleFa, product.titleEn, product.material, ...(product.tags || [])].join(' ').toLowerCase().replace(/[‌\s-]/g, '') : '';
-      const weaveMatches = !weave || (weave === 'hand' ? /دستباف|handmade|handwoven/.test(description) : /ماشینی|machine/.test(description));
-      const colorMatches = !colorLower || (product.color || '').toLowerCase() === colorLower;
-      const materialMatches = !materialLower || (product.material || '').toLowerCase() === materialLower;
-      const hashtagMatches = !hashtagLower || (product.tags || []).some(t => t.replace(/^#/, '').toLowerCase() === hashtagLower);
-      const sizeMatches = (minW == null || (product.width != null && product.width >= minW)) && (minH == null || (product.height != null && product.height >= minH));
-      const collectionMatches = !selectedCollectionProductIdSet || selectedCollectionProductIdSet.has(product.id);
-      return categoryMatches && brandMatches && searchMatches && weaveMatches && colorMatches && materialMatches && hashtagMatches && sizeMatches && collectionMatches;
+  const catalogFallbackProducts = useMemo(() => {
+    if (filtered.length > 0 || categoryScopedProducts.length === 0) return [];
+    const res = searchStorefrontCatalog({
+      query: debouncedSearch || selectedColor || selectedMaterial || selectedHashtag || 'محصول',
+      products: categoryScopedProducts,
+      categories,
+      sellers: allUserProfiles,
+      articles: [],
+      suspendedSellerIdsSet,
+      maxProducts: 4,
     });
-
-    return [...result].sort((first, second) => {
-      if (sort === 'oldest') return first.createdAt - second.createdAt;
-      if (sort === 'price-low' || sort === 'price-high') {
-        const p1 = resolveEffectiveDiscount(first, authStoreCollections).finalPrice ?? (first.price || 0);
-        const p2 = resolveEffectiveDiscount(second, authStoreCollections).finalPrice ?? (second.price || 0);
-        return sort === 'price-low' ? p1 - p2 : p2 - p1;
-      }
-      return second.createdAt - first.createdAt;
-    });
-  }, [approvedProducts, category, categories, storefront, storeCategory, selectedSellerIdSet, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, selectedCollectionProductIdSet, debouncedSearch, sort, authStoreCollections]);
+    if (res.matchingProducts.length > 0) return res.matchingProducts.slice(0, 4);
+    if (res.closestFallbackProducts.length > 0) return res.closestFallbackProducts.slice(0, 4);
+    return categoryScopedProducts.slice(0, 4);
+  }, [
+    filtered.length,
+    categoryScopedProducts,
+    debouncedSearch,
+    selectedColor,
+    selectedMaterial,
+    selectedHashtag,
+    categories,
+    allUserProfiles,
+    suspendedSellerIdsSet,
+  ]);
 
   useEffect(() => {
     setPage(1);
-  }, [category, selectedSellers, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight, collection, storefront?.uid, storeCategory, debouncedSearch, sort]);
+  }, [
+    category,
+    selectedSellers,
+    weave,
+    selectedColor,
+    selectedMaterial,
+    selectedHashtag,
+    minWidth,
+    minHeight,
+    minPriceFilter,
+    maxPriceFilter,
+    inStockOnly,
+    collection,
+    storefront?.uid,
+    storeCategory,
+    debouncedSearch,
+    sort,
+  ]);
 
   useEffect(() => {
     setSelectedColor('');
     setSelectedMaterial('');
     setSelectedHashtag('');
+    setMinPriceFilter(null);
+    setMaxPriceFilter(null);
   }, [category, storeCategory]);
 
   // If a filter is applied, automatically switch to full catalog view
   useEffect(() => {
-    if (search || collection || storeCategory || weave || selectedColor || selectedMaterial || selectedHashtag || minWidth || minHeight) {
+    if (
+      search ||
+      collection ||
+      storeCategory ||
+      weave ||
+      selectedColor ||
+      selectedMaterial ||
+      selectedHashtag ||
+      minWidth ||
+      minHeight ||
+      inStockOnly ||
+      minPriceFilter != null ||
+      maxPriceFilter != null
+    ) {
       setShowAllProducts(true);
     }
-  }, [search, collection, storeCategory, weave, selectedColor, selectedMaterial, selectedHashtag, minWidth, minHeight]);
+  }, [
+    search,
+    collection,
+    storeCategory,
+    weave,
+    selectedColor,
+    selectedMaterial,
+    selectedHashtag,
+    minWidth,
+    minHeight,
+    inStockOnly,
+    minPriceFilter,
+    maxPriceFilter,
+  ]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -494,6 +591,9 @@ export default function MarketplaceCatalog({
     setSelectedHashtag('');
     setMinWidth('');
     setMinHeight('');
+    setMinPriceFilter(null);
+    setMaxPriceFilter(null);
+    setInStockOnly(false);
     setCollection('');
     setStoreCategory(null);
   };
@@ -509,6 +609,8 @@ export default function MarketplaceCatalog({
     (selectedHashtag ? 1 : 0) +
     (minWidth ? 1 : 0) +
     (minHeight ? 1 : 0) +
+    (minPriceFilter != null || maxPriceFilter != null ? 1 : 0) +
+    (inStockOnly ? 1 : 0) +
     (collection ? 1 : 0) +
     (storeCategory ? 1 : 0);
 
@@ -970,6 +1072,11 @@ export default function MarketplaceCatalog({
                       <span className="mt-1.5 block min-h-10 text-sm font-black leading-5 line-clamp-2 text-[#1e2a24]">
                         {isFa ? product.titleFa : product.titleEn || product.titleFa}
                       </span>
+                      {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim() && (
+                        <span className="mt-1 block text-xs leading-5 text-[#66756d] line-clamp-2">
+                          {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim()}
+                        </span>
+                      )}
 
                       {cardRules.priceInquiryOnly || product.price == null ? (
                         <span className="mt-2 inline-block rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
@@ -1045,18 +1152,52 @@ export default function MarketplaceCatalog({
           <div ref={catalogSectionRef} className="mt-8">
             {/* Search & Collapsible Filters Bar */}
             <section aria-label={isFa ? 'جست‌وجو و فیلتر محصولات' : 'Search and filter products'} className="rounded-[24px] border border-[#e3e9e1] bg-white p-4 sm:p-6 shadow-xs space-y-3">
-              {/* Standalone Always-Visible Search + Sort + Filter Toggle */}
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
+              {/* Standalone Always-Visible Search + In-Stock Toggle + Sort + Filter Toggle */}
+              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_190px_auto]">
                 <label className="relative block">
                   <span className="sr-only">{isFa ? 'جست‌وجوی محصول' : 'Search products'}</span>
                   <Search size={18} className="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[#829589]" />
                   <input
+                    type="text"
+                    maxLength={INPUT_LIMITS.search}
                     value={search}
-                    onChange={event => setSearch(event.target.value)}
+                    onChange={event => setSearch(sanitizeTypedInput(event.target.value, INPUT_LIMITS.search))}
                     placeholder={storefront ? (isFa ? `جست‌وجو در محصولات ${storefront.displayName}` : `Search in ${storefront.displayName}`) : (isFa ? 'جست‌وجوی محصول، طرح یا فروشگاه' : 'Search products or stores')}
-                    className="h-12 w-full rounded-xl border border-[#e3e9e1] bg-[#f9faf7] pe-4 ps-11 text-sm outline-none focus:border-[#708f7c]"
+                    className="h-12 w-full rounded-xl border border-[#e3e9e1] bg-[#f9faf7] pe-4 ps-11 text-sm outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
                   />
                 </label>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={inStockOnly}
+                  onClick={() => setInStockOnly(prev => !prev)}
+                  className={`flex h-12 items-center justify-between gap-2.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                    inStockOnly
+                      ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+                      : 'border-[#e3e9e1] bg-[#f9faf7] text-[#4c5e56] hover:border-[#829989]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{isFa ? 'فقط کالاهای موجود' : 'In Stock Only'}</span>
+                    <span className="text-[10px] opacity-75 tabular-nums">
+                      ({facetCounts.inStockCount.toLocaleString(isFa ? 'fa-IR' : 'en-US')})
+                    </span>
+                  </span>
+                  <span
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      inStockOnly ? 'bg-emerald-600' : 'bg-[#cbd5cd]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                        inStockOnly
+                          ? isFa ? '-translate-x-4' : 'translate-x-4'
+                          : isFa ? '-translate-x-1' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
 
                 <label className="relative block">
                   <span className="sr-only">{isFa ? 'مرتب‌سازی' : 'Sort'}</span>
@@ -1067,6 +1208,8 @@ export default function MarketplaceCatalog({
                     className="h-12 w-full rounded-xl border border-[#e3e9e1] bg-[#f9faf7] pe-4 ps-11 text-sm outline-none focus:border-[#708f7c]"
                   >
                     <option value="newest">{isFa ? 'جدیدترین' : 'Newest'}</option>
+                    <option value="best-selling">{isFa ? 'پرفروش‌ترین' : 'Best Selling'}</option>
+                    <option value="popular">{isFa ? 'محبوب‌ترین' : 'Highest Rated'}</option>
                     <option value="oldest">{isFa ? 'قدیمی‌ترین' : 'Oldest'}</option>
                     {activeFilters.includes('price') && (
                       <>
@@ -1114,9 +1257,34 @@ export default function MarketplaceCatalog({
               </div>
 
               {/* Active Filter Badges (visible even when collapsible filters drawer is closed) */}
-              {(collection || storeCategory || search || weave || selectedColor || selectedMaterial || selectedHashtag || minWidth || minHeight) && (
+              {(collection || storeCategory || search || weave || selectedColor || selectedMaterial || selectedHashtag || minWidth || minHeight || inStockOnly || minPriceFilter != null || maxPriceFilter != null) && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <span className="text-[11px] font-bold text-[#78877e]">{isFa ? 'فیلترهای فعال:' : 'Active filters:'}</span>
+                  {inStockOnly && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800">
+                      <span>{isFa ? 'فقط کالاهای موجود' : 'In stock only'}</span>
+                      <button type="button" onClick={() => setInStockOnly(false)} aria-label="حذف فیلتر موجودی"><X size={13} /></button>
+                    </span>
+                  )}
+                  {(minPriceFilter != null || maxPriceFilter != null) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#eef3ec] px-3 py-1 text-xs font-bold text-[#304b3d] tabular-nums">
+                      <span>
+                        {isFa
+                          ? `قیمت: ${(minPriceFilter ?? priceBounds.min).toLocaleString('fa-IR')} تا ${(maxPriceFilter ?? priceBounds.max).toLocaleString('fa-IR')} تومان`
+                          : `Price: ${(minPriceFilter ?? priceBounds.min).toLocaleString('en-US')} – ${(maxPriceFilter ?? priceBounds.max).toLocaleString('en-US')}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMinPriceFilter(null);
+                          setMaxPriceFilter(null);
+                        }}
+                        aria-label="حذف فیلتر قیمت"
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  )}
                   {collection && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#eef3ec] px-3 py-1 text-xs font-bold text-[#304b3d]">
                       <span>{isFa ? `کالکشن: ${collection}` : `Collection: ${collection}`}</span>
@@ -1170,154 +1338,271 @@ export default function MarketplaceCatalog({
               )}
 
               {isFiltersExpanded && (
-                <div className="border-t border-[#edf2eb] pt-3 space-y-3">
-                {!storefront && (
-                  <details className="relative rounded-xl border border-[#e3e9e1] bg-[#f9faf7] text-xs max-w-xs">
-                    <summary className="flex h-11 cursor-pointer items-center gap-2 px-3.5 font-bold tabular-nums">
-                      <Store size={17} className="shrink-0" />
-                      <span className="truncate">
-                        {isFa
-                          ? `تعداد فروشگاه فیلتر شده (${selectedSellers.length.toLocaleString('fa-IR')} از ${sellers.length.toLocaleString('fa-IR')})`
-                          : `Filtered stores (${selectedSellers.length} of ${sellers.length})`}
-                      </span>
-                    </summary>
-                    <div className="absolute z-20 max-h-60 w-64 overflow-y-auto rounded-xl border border-[#e3e9e1] bg-white p-3 shadow-lg">
-                      {sellers.map(seller => (
-                        <label key={seller.uid} className="flex min-h-10 items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={selectedSellerIdSet.has(seller.uid)}
-                            onChange={() =>
-                              setSelectedSellers(current =>
-                                current.includes(seller.uid) ? current.filter(id => id !== seller.uid) : [...current, seller.uid]
-                              )
-                            }
-                          />
-                          {seller.displayName}
-                        </label>
-                      ))}
+                <div className="border-t border-[#edf2eb] pt-4 space-y-4">
+                  {/* Visual Color Swatch Circles with Live Counts */}
+                  {activeFilters.includes('color') && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#25332d]">
+                          {isFa ? 'انتخاب بر اساس طیف رنگی' : 'Filter by Color Swatch'}
+                        </span>
+                        {selectedColor && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedColor('')}
+                            className="text-[11px] font-bold text-[#304b3d] hover:underline cursor-pointer"
+                          >
+                            {isFa ? 'همه رنگ‌ها' : 'All colors'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {COLOR_FILTER_OPTIONS.map(c => {
+                          const count = facetCounts.color[c.value] || 0;
+                          const isSelected = selectedColor === c.value;
+                          const isLightSwatch = c.value === 'white' || c.value === 'cream';
+                          return (
+                            <button
+                              key={c.value}
+                              type="button"
+                              onClick={() => setSelectedColor(isSelected ? '' : c.value)}
+                              aria-pressed={isSelected}
+                              className={`inline-flex min-h-10 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#304b3d] bg-[#304b3d] text-white shadow-xs'
+                                  : 'border-[#dce4db] bg-[#f9faf7] text-[#3b4d43] hover:border-[#829989]'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                                  isLightSwatch ? 'border-[#cbd5cd]' : 'border-black/15'
+                                }`}
+                                style={{ backgroundColor: c.hex }}
+                              >
+                                {isSelected && (
+                                  <Check
+                                    size={12}
+                                    className={isLightSwatch ? 'text-[#25332d]' : 'text-white'}
+                                  />
+                                )}
+                              </span>
+                              <span>{isFa ? c.fa : c.en}</span>
+                              <span className={`text-[10px] tabular-nums ${isSelected ? 'text-white/80' : 'text-[#78877e]'}`}>
+                                ({count.toLocaleString(isFa ? 'fa-IR' : 'en-US')})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </details>
-                )}
+                  )}
 
-              {/* Dynamic Per-Category Extra Filters */}
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {activeFilters.includes('color') && (
-                  <label className="text-xs">
-                    {isFa ? 'رنگ' : 'Color'}
-                    <select
-                      value={selectedColor}
-                      onChange={e => setSelectedColor(e.target.value)}
-                      className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                    >
-                      <option value="">{isFa ? 'همه رنگ‌ها' : 'All colors'}</option>
-                      {COLOR_FILTER_OPTIONS.map(c => (
-                        <option key={c.value} value={c.value}>{isFa ? c.fa : c.en}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                  {/* Price Range Slider + Numeric Inputs */}
+                  {activeFilters.includes('price') && priceBounds.hasPrices && priceBounds.max > priceBounds.min && (
+                    <div className="rounded-xl border border-[#e3e9e1] bg-[#f9faf7] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#25332d]">
+                          {isFa ? 'بازه قیمت (تومان)' : 'Price Range'}
+                        </span>
+                        <span className="text-xs font-extrabold text-[#304b3d] tabular-nums">
+                          {(minPriceFilter ?? priceBounds.min).toLocaleString(isFa ? 'fa-IR' : 'en-US')} — {(maxPriceFilter ?? priceBounds.max).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'T'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="text-[11px] font-semibold text-[#5a6d62] space-y-1">
+                          <span>{isFa ? 'حداقل قیمت:' : 'Min price:'}</span>
+                          <input
+                            type="range"
+                            min={priceBounds.min}
+                            max={priceBounds.max}
+                            step={Math.max(1000, Math.round((priceBounds.max - priceBounds.min) / 100))}
+                            value={minPriceFilter ?? priceBounds.min}
+                            onChange={e => {
+                              const next = Number(e.target.value);
+                              const ceiling = maxPriceFilter ?? priceBounds.max;
+                              setMinPriceFilter(next >= priceBounds.min ? Math.min(next, ceiling) : null);
+                            }}
+                            className="w-full accent-[#304b3d]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#5a6d62] space-y-1">
+                          <span>{isFa ? 'حداکثر قیمت:' : 'Max price:'}</span>
+                          <input
+                            type="range"
+                            min={priceBounds.min}
+                            max={priceBounds.max}
+                            step={Math.max(1000, Math.round((priceBounds.max - priceBounds.min) / 100))}
+                            value={maxPriceFilter ?? priceBounds.max}
+                            onChange={e => {
+                              const next = Number(e.target.value);
+                              const floor = minPriceFilter ?? priceBounds.min;
+                              setMaxPriceFilter(next <= priceBounds.max ? Math.max(next, floor) : null);
+                            }}
+                            className="w-full accent-[#304b3d]"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
 
-                {activeFilters.includes('material') && categoryMaterials.length > 0 && (
-                  <label className="text-xs">
-                    {isFa ? 'جنس / متریال' : 'Material'}
-                    <select
-                      value={selectedMaterial}
-                      onChange={e => setSelectedMaterial(e.target.value)}
-                      className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                    >
-                      <option value="">{isFa ? 'همه متریال‌ها' : 'All materials'}</option>
-                      {categoryMaterials.map(m => (
-                        <option key={m.value} value={m.value}>{isFa ? m.labelFa : m.labelEn}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                  {!storefront && (
+                    <details className="relative rounded-xl border border-[#e3e9e1] bg-[#f9faf7] text-xs w-full sm:w-fit">
+                      <summary className="flex h-11 cursor-pointer items-center gap-2 px-3.5 font-bold tabular-nums">
+                        <Store size={17} className="shrink-0" />
+                        <span className="truncate">
+                          {isFa
+                            ? `تعداد فروشگاه فیلتر شده (${selectedSellers.length.toLocaleString('fa-IR')} از ${sellers.length.toLocaleString('fa-IR')})`
+                            : `Filtered stores (${selectedSellers.length} of ${sellers.length})`}
+                        </span>
+                      </summary>
+                      <div className="absolute z-20 max-h-60 w-72 overflow-y-auto rounded-xl border border-[#e3e9e1] bg-white p-3 shadow-lg">
+                        {sellers.map(seller => {
+                          const sCount = facetCounts.seller[seller.uid] || 0;
+                          return (
+                            <label key={seller.uid} className="flex min-h-10 items-center justify-between gap-2 cursor-pointer">
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedSellerIdSet.has(seller.uid)}
+                                  onChange={() =>
+                                    setSelectedSellers(current =>
+                                      current.includes(seller.uid) ? current.filter(id => id !== seller.uid) : [...current, seller.uid]
+                                    )
+                                  }
+                                />
+                                <span className="truncate">{seller.displayName}</span>
+                              </span>
+                              <span className="text-[11px] text-[#78877e] tabular-nums">
+                                ({sCount.toLocaleString(isFa ? 'fa-IR' : 'en-US')})
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
 
-                {activeFilters.includes('weave') && (
-                  <label className="text-xs">
-                    {isFa ? 'نوع بافت' : 'Weave'}
-                    <select
-                      value={weave}
-                      onChange={e => setWeave(e.target.value)}
-                      className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                    >
-                      <option value="">{isFa ? 'همه بافت‌ها' : 'All'}</option>
-                      <option value="hand">{isFa ? 'دستباف' : 'Handmade'}</option>
-                      <option value="machine">{isFa ? 'ماشینی' : 'Machine-made'}</option>
-                    </select>
-                  </label>
-                )}
+                  {/* Dynamic Per-Category Extra Filters with Counts */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {activeFilters.includes('material') && categoryMaterials.length > 0 && (
+                      <label className="block text-xs font-bold text-[#4c5e56]">
+                        <span>{isFa ? 'جنس / متریال' : 'Material'}</span>
+                        <select
+                          value={selectedMaterial}
+                          onChange={e => setSelectedMaterial(e.target.value)}
+                          className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3 font-medium text-[#25332d]"
+                        >
+                          <option value="">
+                            {isFa
+                              ? `همه متریال‌ها (${facetCounts.totalCount.toLocaleString('fa-IR')})`
+                              : `All materials (${facetCounts.totalCount})`}
+                          </option>
+                          {categoryMaterials.map(m => {
+                            const mCount = facetCounts.material[m.value.toLowerCase()] || 0;
+                            return (
+                              <option key={m.value} value={m.value}>
+                                {isFa ? m.labelFa : m.labelEn} ({mCount.toLocaleString(isFa ? 'fa-IR' : 'en-US')})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </label>
+                    )}
 
-                {activeFilters.includes('collection') && storeCollections.length > 0 && (
-                  <label className="text-xs">
-                    {isFa ? 'کالکشن غرفه' : 'Collection'}
-                    <select
-                      value={collection}
-                      onChange={e => setCollection(e.target.value)}
-                      className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                    >
-                      <option value="">{isFa ? 'همه کالکشن‌ها' : 'All collections'}</option>
-                      {storeCollections.map(col => (
-                        <option key={col.title} value={col.title}>{col.title}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                    {activeFilters.includes('weave') && (
+                      <label className="block text-xs font-bold text-[#4c5e56]">
+                        <span>{isFa ? 'نوع بافت' : 'Weave'}</span>
+                        <select
+                          value={weave}
+                          onChange={e => setWeave(e.target.value)}
+                          className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3 font-medium text-[#25332d]"
+                        >
+                          <option value="">{isFa ? 'همه بافت‌ها' : 'All'}</option>
+                          <option value="hand">
+                            {isFa
+                              ? `دستباف (${facetCounts.weave.hand.toLocaleString('fa-IR')})`
+                              : `Handmade (${facetCounts.weave.hand})`}
+                          </option>
+                          <option value="machine">
+                            {isFa
+                              ? `ماشینی (${facetCounts.weave.machine.toLocaleString('fa-IR')})`
+                              : `Machine-made (${facetCounts.weave.machine})`}
+                          </option>
+                        </select>
+                      </label>
+                    )}
 
-                {activeFilters.includes('size') && (
-                  <>
-                    <label className="text-xs">
-                      {isFa ? 'حداقل عرض (سانتی‌متر)' : 'Minimum width (cm)'}
-                      <input
-                        type="number"
-                        min="0"
-                        value={minWidth}
-                        onChange={e => setMinWidth(e.target.value)}
-                        className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                      />
-                    </label>
+                    {activeFilters.includes('collection') && storeCollections.length > 0 && (
+                      <label className="block text-xs font-bold text-[#4c5e56]">
+                        <span>{isFa ? 'کالکشن غرفه' : 'Collection'}</span>
+                        <select
+                          value={collection}
+                          onChange={e => setCollection(e.target.value)}
+                          className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3 font-medium text-[#25332d]"
+                        >
+                          <option value="">{isFa ? 'همه کالکشن‌ها' : 'All collections'}</option>
+                          {storeCollections.map(col => (
+                            <option key={col.title} value={col.title}>
+                              {col.title} ({col.count.toLocaleString(isFa ? 'fa-IR' : 'en-US')})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
 
-                    <label className="text-xs">
-                      {isFa ? 'حداقل طول (سانتی‌متر)' : 'Minimum length (cm)'}
-                      <input
-                        type="number"
-                        min="0"
-                        value={minHeight}
-                        onChange={e => setMinHeight(e.target.value)}
-                        className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3"
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
+                    {activeFilters.includes('size') && (
+                      <>
+                        <label className="block text-xs font-bold text-[#4c5e56]">
+                          <span>{isFa ? 'حداقل عرض (سانتی‌متر)' : 'Minimum width (cm)'}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={minWidth}
+                            onChange={e => setMinWidth(e.target.value)}
+                            className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3 font-medium text-[#25332d]"
+                          />
+                        </label>
 
-              {/* Per-Category Curated Hashtags Filter */}
-              {activeFilters.includes('hashtags') && categoryHashtags.length > 0 && (
-                <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[#edf2eb] pt-3">
-                  <span className="text-[11px] font-bold text-[#78877e] me-1">
-                    {isFa ? 'هشتگ‌های تخصصی دسته:' : 'Category Hashtags:'}
-                  </span>
-                  {categoryHashtags.map(tag => {
-                    const tagVal = isFa ? tag.fa : tag.en || tag.fa;
-                    const isActive = selectedHashtag === tagVal;
-                    return (
-                      <button
-                        key={tag.fa}
-                        type="button"
-                        onClick={() => setSelectedHashtag(isActive ? '' : tagVal)}
-                        className={`rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
-                          isActive
-                            ? 'border-[#304b3d] bg-[#304b3d] text-white'
-                            : 'border-[#dce4db] bg-[#f9faf7] text-[#4c5e56] hover:border-[#304b3d]'
-                        }`}
-                      >
-                        #{tagVal}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                        <label className="block text-xs font-bold text-[#4c5e56]">
+                          <span>{isFa ? 'حداقل طول (سانتی‌متر)' : 'Minimum length (cm)'}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={minHeight}
+                            onChange={e => setMinHeight(e.target.value)}
+                            className="mt-1 h-11 w-full rounded-xl border border-[#e3e9e1] bg-white px-3 font-medium text-[#25332d]"
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Per-Category Curated Hashtags Filter */}
+                  {activeFilters.includes('hashtags') && categoryHashtags.length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#edf2eb] pt-3">
+                      <span className="text-[11px] font-bold text-[#78877e] me-1">
+                        {isFa ? 'هشتگ‌های تخصصی دسته:' : 'Category Hashtags:'}
+                      </span>
+                      {categoryHashtags.map(tag => {
+                        const tagVal = isFa ? tag.fa : tag.en || tag.fa;
+                        const isActive = selectedHashtag === tagVal;
+                        return (
+                          <button
+                            key={tag.fa}
+                            type="button"
+                            onClick={() => setSelectedHashtag(isActive ? '' : tagVal)}
+                            className={`rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+                              isActive
+                                ? 'border-[#304b3d] bg-[#304b3d] text-white'
+                                : 'border-[#dce4db] bg-[#f9faf7] text-[#4c5e56] hover:border-[#304b3d]'
+                            }`}
+                          >
+                            #{tagVal}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -1342,109 +1627,162 @@ export default function MarketplaceCatalog({
                   const isSelectedForTool = selectionIdSet.has(product.id);
                   const isFav = favoriteIdSet.has(product.id);
                   return (
-                  <article
-                    key={product.id}
-                    className={`group relative overflow-hidden rounded-[20px] border bg-white transition hover:shadow-lg ${isSelectedForTool ? 'border-emerald-400 ring-4 ring-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.8)]' : 'border-[#e3e9e1]'}`}
-                  >
-                    {!cardRules.priceInquiryOnly && disc.hasDiscount && (
-                      <span className="absolute start-2.5 top-2.5 z-10 rounded-xl bg-rose-600 px-2.5 py-1 text-[11px] font-black text-white shadow-sm tabular-nums">
-                        {isFa ? `${disc.discountPercent.toLocaleString('fa-IR')}٪ تخفیف` : `${disc.discountPercent}% OFF`}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => (selection ? selection.onToggle(product) : onOpenProduct(product))}
-                      aria-pressed={selection ? isSelectedForTool : undefined}
-                      className="block w-full text-start"
+                    <article
+                      key={product.id}
+                      className={`group relative overflow-hidden rounded-[20px] border bg-white transition hover:shadow-lg ${isSelectedForTool ? 'border-emerald-400 ring-4 ring-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.8)]' : 'border-[#e3e9e1]'}`}
                     >
-                      <span className="flex aspect-square items-center justify-center overflow-hidden bg-[#e9eee7]">
-                        <CatalogImage product={product} />
-                      </span>
-
-                      <span className="block p-3 sm:p-4">
-                        <span className="block truncate text-xs text-[#829188]">{product.sellerName}</span>
-                        <span className="mt-2 block min-h-10 text-sm font-black leading-5 line-clamp-2 text-[#1e2a24]">
-                          {isFa ? product.titleFa : product.titleEn || product.titleFa}
+                      {!cardRules.priceInquiryOnly && disc.hasDiscount && (
+                        <span className="absolute start-2.5 top-2.5 z-10 rounded-xl bg-rose-600 px-2.5 py-1 text-[11px] font-black text-white shadow-sm tabular-nums">
+                          {isFa ? `${disc.discountPercent.toLocaleString('fa-IR')}٪ تخفیف` : `${disc.discountPercent}% OFF`}
+                        </span>
+                      )}
+                      {getEffectiveStockStatus(product) !== 'in_stock' && (
+                        <span className="absolute start-2.5 bottom-44 z-10 rounded-lg bg-[#25332d]/85 px-2 py-0.5 text-[10px] font-bold text-white">
+                          {isFa ? 'ناموجود موقت' : 'Temporarily Out of Stock'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => (selection ? selection.onToggle(product) : onOpenProduct(product))}
+                        aria-pressed={selection ? isSelectedForTool : undefined}
+                        className="block w-full text-start"
+                      >
+                        <span className="flex aspect-square items-center justify-center overflow-hidden bg-[#e9eee7]">
+                          <CatalogImage product={product} />
                         </span>
 
-                        {cardRules.priceInquiryOnly || product.price == null ? (
-                          <span className="mt-2 inline-block rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                            {isFa ? 'استعلام قیمت' : 'Price Inquiry'}
+                        <span className="block p-3 sm:p-4">
+                          <span className="flex items-center justify-between gap-2 text-xs text-[#829188]">
+                            <span className="truncate">{product.sellerName}</span>
+                            {Number(product.reviewCount || 0) > 0 && (
+                              <span className="inline-flex items-center gap-0.5 shrink-0 font-bold text-amber-600 tabular-nums">
+                                <Star size={11} className="fill-amber-400 text-amber-400" />
+                                {Number(product.avgRating || 5).toFixed(1)}
+                              </span>
+                            )}
                           </span>
-                        ) : (
-                          disc.hasDiscount && disc.originalPrice != null && disc.finalPrice != null ? (
-                            <span className="mt-2 flex flex-wrap items-center gap-2 tabular-nums">
-                              <span className="text-[11px] font-bold text-[#8a998e] line-through">
-                                {disc.originalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                              </span>
-                              <span className="text-xs font-black text-rose-700">
-                                {disc.finalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'tomans'}
-                              </span>
+                          <span className="mt-2 block min-h-10 text-sm font-black leading-5 line-clamp-2 text-[#1e2a24]">
+                            {isFa ? product.titleFa : product.titleEn || product.titleFa}
+                          </span>
+                          {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim() && (
+                            <span className="mt-1 block text-[11px] leading-5 text-[#66756d] line-clamp-2">
+                              {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim()}
                             </span>
-                          ) : (
-                            <span className="mt-2 block text-xs font-bold text-[#304b3d] tabular-nums">
-                              {Number(product.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'tomans'}
-                            </span>
-                          )
-                        )}
-
-                        <span className="mt-3 flex items-center gap-2 text-xs font-bold text-[#526e5c]">
-                          {selection ? (
-                            isSelectedForTool ? (
-                              isFa ? 'انتخاب شده ✓' : 'Selected ✓'
-                            ) : (
-                              isFa ? 'افزودن به انتخاب' : 'Add to selection'
-                            )
-                          ) : (
-                            isFa ? 'مشاهده و بررسی' : 'View details'
                           )}
-                          {!selection && (isFa ? <ArrowLeft size={14} /> : <ArrowRight size={14} />)}
+
+                          {cardRules.priceInquiryOnly || product.price == null ? (
+                            <span className="mt-2 inline-block rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                              {isFa ? 'استعلام قیمت' : 'Price Inquiry'}
+                            </span>
+                          ) : (
+                            disc.hasDiscount && disc.originalPrice != null && disc.finalPrice != null ? (
+                              <span className="mt-2 flex flex-wrap items-center gap-2 tabular-nums">
+                                <span className="text-[11px] font-bold text-[#8a998e] line-through">
+                                  {disc.originalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')}
+                                </span>
+                                <span className="text-xs font-black text-rose-700">
+                                  {disc.finalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'tomans'}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="mt-2 block text-xs font-bold text-[#304b3d] tabular-nums">
+                                {Number(product.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'tomans'}
+                              </span>
+                            )
+                          )}
+
+                          <span className="mt-3 flex items-center gap-2 text-xs font-bold text-[#526e5c]">
+                            {selection ? (
+                              isSelectedForTool ? (
+                                isFa ? 'انتخاب شده ✓' : 'Selected ✓'
+                              ) : (
+                                isFa ? 'افزودن به انتخاب' : 'Add to selection'
+                              )
+                            ) : (
+                              isFa ? 'مشاهده و بررسی' : 'View details'
+                            )}
+                            {!selection && (isFa ? <ArrowLeft size={14} /> : <ArrowRight size={14} />)}
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={event => toggleFavorite(product.id, event)}
-                      aria-label={isFa ? 'تغییر علاقه‌مندی' : 'Toggle favorite'}
-                      aria-pressed={isFav}
-                      className="absolute end-2 top-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#516b59] shadow-sm hover:scale-105 transition"
-                    >
-                      <Heart size={18} className={isFav ? 'fill-rose-500 text-rose-500' : ''} />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={event => toggleFavorite(product.id, event)}
+                        aria-label={isFa ? 'تغییر علاقه‌مندی' : 'Toggle favorite'}
+                        aria-pressed={isFav}
+                        className="absolute end-2 top-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#516b59] shadow-sm hover:scale-105 transition"
+                      >
+                        <Heart size={18} className={isFav ? 'fill-rose-500 text-rose-500' : ''} />
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setReviewProduct(product)}
-                      className="mx-3 mb-3 rounded-lg px-1 py-1 text-xs text-[#78877e] underline underline-offset-4 sm:mx-4"
-                    >
-                      {isFa ? 'نظرات' : 'Reviews'}
-                    </button>
-                  </article>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="rounded-[24px] border border-dashed border-[#d9e1d8] bg-white px-6 py-12 text-center">
-                <Search size={24} className="mx-auto text-[#9aae9e]" />
-                <p className="mt-4 text-sm font-bold text-[#1e2a24]">
-                  {isFa ? 'محصولی مطابق با فیلترهای انتخابی یافت نشد.' : 'No products found matching filters.'}
-                </p>
-                <p className="mt-2 text-xs leading-6 text-[#78877e]">
-                  {isFa ? 'فیلترهای انتخابی، کالکشن یا عبارت جستجو را تغییر دهید.' : 'Try adjusting your collection or search query.'}
-                </p>
-                {(search || brandFilter || collection || storeCategory || weave || selectedColor || selectedMaterial || selectedHashtag || minWidth || minHeight) && (
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#dce4db] px-4 py-2 text-xs font-bold text-[#304b3d] hover:bg-[#edf2ea] transition"
-                  >
-                    <X size={14} />
-                    {isFa ? 'پاک کردن همه فیلترها' : 'Clear filters'}
-                  </button>
-                )}
-              </div>
-            )}
+                      <button
+                        type="button"
+                        onClick={() => setReviewProduct(product)}
+                        className="mx-3 mb-3 rounded-lg px-1 py-1 text-xs text-[#78877e] underline underline-offset-4 sm:mx-4"
+                      >
+                        {isFa ? 'نظرات' : 'Reviews'}
+                      </button>
+                    </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <div className="rounded-[24px] border border-dashed border-[#d9e1d8] bg-white px-6 py-10 text-center">
+                    <Search size={24} className="mx-auto text-[#9aae9e]" />
+                    <p className="mt-4 text-sm font-bold text-[#1e2a24]">
+                      {isFa ? 'دقیقاً محصولی مطابق همه فیلترها یافت نشد.' : 'No exact product matched all selected filters.'}
+                    </p>
+                    <p className="mt-2 text-xs leading-6 text-[#78877e]">
+                      {isFa ? 'می‌توانید فیلترها را پاک کنید یا نزدیک‌ترین محصولات پیشنهادی زیر را ببینید.' : 'Clear filters or browse the closest suggested products below.'}
+                    </p>
+                    {(search || brandFilter || collection || storeCategory || weave || selectedColor || selectedMaterial || selectedHashtag || minWidth || minHeight || inStockOnly || minPriceFilter != null || maxPriceFilter != null) && (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#dce4db] px-4 py-2 text-xs font-bold text-[#304b3d] hover:bg-[#edf2ea] transition cursor-pointer"
+                      >
+                        <X size={14} />
+                        {isFa ? 'پاک کردن همه فیلترها' : 'Clear filters'}
+                      </button>
+                    )}
+                  </div>
+
+                  {catalogFallbackProducts.length > 0 && (
+                    <div className="space-y-3">
+                      <h4 className="text-sm font-black text-[#25332d]">
+                        {isFa ? 'نزدیک‌ترین محصولات پیشنهادی در این دسته' : 'Closest Suggested Products'}
+                      </h4>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+                        {catalogFallbackProducts.map(fb => (
+                          <button
+                            key={fb.id}
+                            type="button"
+                            onClick={() => (selection ? selection.onToggle(fb) : onOpenProduct(fb))}
+                            className="group overflow-hidden rounded-2xl border border-[#e3e9e1] bg-white text-start transition hover:shadow-md cursor-pointer"
+                          >
+                            <div className="aspect-square overflow-hidden bg-[#e9eee7]">
+                              <CatalogImage product={fb} />
+                            </div>
+                            <div className="p-3">
+                              <p className="truncate text-[10px] text-[#829188]">{fb.sellerName}</p>
+                              <p className="mt-1 line-clamp-1 text-xs font-black text-[#1e2a24]">
+                                {isFa ? fb.titleFa : fb.titleEn || fb.titleFa}
+                              </p>
+                              {fb.price != null && (
+                                <p className="mt-1.5 text-xs font-bold text-[#304b3d] tabular-nums">
+                                  {Number(fb.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'T'}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
             {/* Windowed Pagination */}
             {filtered.length > 0 && (

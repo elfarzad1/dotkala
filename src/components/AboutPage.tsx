@@ -15,7 +15,7 @@ import {
 import { Language } from '../types';
 import { useCatalog } from '../contexts/AuthContext';
 import { isProductPubliclyVisible } from '../utils/productVisibility';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 import SEO from './SEO';
 import TopHeaderTools from './TopHeaderTools';
 import SiteFooter from './common/SiteFooter';
@@ -30,7 +30,9 @@ interface AboutPageProps {
 export default function AboutPage({ language, onNavigate, onOpenCart }: AboutPageProps) {
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible();
-  const { allUserProfiles, allProducts, activeCategories } = useCatalog();
+  const { allUserProfiles, allProducts, activeCategories, siteSettings } = useCatalog();
+  const brandLogoSrc = resolveSiteBrandLogo(siteSettings);
+  const brandName = isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn;
 
   const stats = useMemo(() => {
     const activeSellers = allUserProfiles.filter(
@@ -86,13 +88,13 @@ export default function AboutPage({ language, onNavigate, onOpenCart }: AboutPag
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
           >
             <img
-              src={dotVisionXLogo}
-              alt="لوگوی dotVisionX"
+              src={brandLogoSrc}
+              alt={`لوگوی ${brandName}`}
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
             <span>
-              dotVisionX
+              {brandName}
             </span>
           </a>
 
@@ -125,17 +127,13 @@ export default function AboutPage({ language, onNavigate, onOpenCart }: AboutPag
           <div className="max-w-3xl space-y-5">
             <p className="text-xs font-bold tracking-wide text-[#8a6f42] flex items-center gap-2">
               <Sparkles size={15} />
-              <span>{isFa ? 'داستان شکل‌گیری پلتفرم dotVisionX' : 'The Story of dotVisionX'}</span>
+              <span>{isFa ? siteSettings.aboutHeroEyebrowFa : siteSettings.aboutHeroEyebrowEn}</span>
             </p>
             <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-black leading-[1.4] text-[#1f2d27]">
-              {isFa
-                ? 'تصمیم‌گیری مطمئن در دکوراسیون داخلی، پیش از خرید نهایی.'
-                : 'Confident interior design decisions before you commit to purchase.'}
+              {isFa ? siteSettings.aboutHeroTitleFa : siteSettings.aboutHeroTitleEn}
             </h1>
-            <p className="text-sm sm:text-base leading-8 text-[#596960]">
-              {isFa
-                ? 'مجموعه تخصصی dotVisionX با هدف از میان برداشتن فاصله میان تصاویر کاتالوگی و واقعیت فضای زندگی شما شکل گرفته است. ما با ترکیب موتور شبیه‌ساز سه‌بعدی تحت وب و واقعیت افزوده (AR) بدون نیاز به نصب اپلیکیشن، امکان تست دقیق فرش، تابلوفرش، کف‌پوش و دیوارپوش را با ابعاد واقعی در منزل یا محل کار فراهم کرده‌ایم.'
-                : 'dotVisionX bridges the gap between static catalog images and your real living space using browser-based 3D simulation and instant mobile AR with physical centimeter accuracy.'}
+            <p className="text-sm sm:text-base leading-8 text-[#596960] whitespace-pre-line">
+              {isFa ? siteSettings.aboutHeroDescriptionFa : siteSettings.aboutHeroDescriptionEn}
             </p>
           </div>
 
@@ -228,14 +226,10 @@ export default function AboutPage({ language, onNavigate, onOpenCart }: AboutPag
         <section className="rounded-[24px] border border-[#dce4db] bg-[#edf2ea] p-7 sm:p-9 grid grid-cols-1 gap-8 lg:grid-cols-12 items-center">
           <div className="lg:col-span-8 space-y-3">
             <h2 className="text-xl sm:text-2xl font-black text-[#1f2d27]">
-              {isFa
-                ? 'آماده راه‌اندازی غرفه هوشمند برند خود هستید؟'
-                : 'Ready to launch your brand storefront on dotVisionX?'}
+              {isFa ? siteSettings.aboutPartnerTitleFa : siteSettings.aboutPartnerTitleEn}
             </h2>
-            <p className="text-xs sm:text-sm leading-7 text-[#52635a]">
-              {isFa
-                ? 'تولیدکنندگان و گالری‌های فرش، تابلوفرش، کاغذدیواری، سنگ و پارکت می‌توانند کاتالوگ محصولات خود را با ابزارهای مقایسه آتلیه‌ای، چیدمان دکور آماده و گزارش بازدید لحظه‌ای در اختیار خریداران سراسر کشور قرار دهند.'
-                : 'Manufacturers and showrooms can showcase catalogs with interactive atelier comparisons, premade room previews, and live analytics.'}
+            <p className="text-xs sm:text-sm leading-7 text-[#52635a] whitespace-pre-line">
+              {isFa ? siteSettings.aboutPartnerDescriptionFa : siteSettings.aboutPartnerDescriptionEn}
             </p>
           </div>
 

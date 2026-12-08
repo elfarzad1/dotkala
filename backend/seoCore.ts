@@ -86,6 +86,7 @@ export interface SsrStoreData {
 
 export interface SsrCategoryData {
   slug: string;
+  slugAliases?: string[];
   nameFa: string;
   nameEn: string;
   descriptionFa?: string | null;

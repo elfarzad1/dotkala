@@ -106,6 +106,11 @@ export const ProductCard = React.memo(function ProductCard({ product, isFa, onLa
             <span className="font-bold">{isFa ? 'فروشنده:' : 'Partner:'}</span>
             <span className="truncate">{product.sellerName}</span>
           </div>
+          {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim() && (
+            <p className={`text-[11px] leading-5 line-clamp-2 ${isLight ? 'text-[#5b6c63]' : 'text-slate-300'}`}>
+              {(isFa ? product.descriptionFa : product.descriptionEn || product.descriptionFa)?.trim()}
+            </p>
+          )}
           {product.price != null && (
             <p className={`pt-1 text-xs font-bold tabular-nums ${isLight ? 'text-[#304b3d]' : 'text-slate-200'}`}>
               {Number(product.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'tomans'}

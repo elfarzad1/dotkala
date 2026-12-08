@@ -16,6 +16,7 @@ import { calculateCouponDiscount, isValidCouponCodeFormat, normalizeCouponCode }
 import { localAuthMode } from '../../lib/localAuth';
 import { secureGetItem, secureSetItem } from '../../utils/secureStorage';
 import { showAppToast, requestAppConfirm } from '../common/Toast';
+import { INPUT_LIMITS, sanitizeTypedInput, hasDisruptivePattern } from '../../utils/inputSanitizer';
 
 interface CouponManagementPanelProps {
   isFa: boolean;
@@ -114,6 +115,13 @@ export default function CouponManagementPanel({ isFa }: CouponManagementPanelPro
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasDisruptivePattern(code) || hasDisruptivePattern(title)) {
+      showAppToast({
+        type: 'warning',
+        title: isFa ? 'کاراکترهای غیرمجاز در کد یا عنوان تخفیف' : 'Invalid characters in coupon form',
+      });
+      return;
+    }
     const numericValue = Number(discountValue);
     if (!Number.isInteger(numericValue) || numericValue <= 0) {
       showAppToast({
@@ -363,18 +371,22 @@ export default function CouponManagementPanel({ isFa }: CouponManagementPanelPro
                 type="text"
                 required
                 disabled={Boolean(editingId)}
+                maxLength={INPUT_LIMITS.couponCode}
                 value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                onChange={(e) =>
+                  setCode(sanitizeTypedInput(e.target.value, INPUT_LIMITS.couponCode).replace(/\s+/g, '').toUpperCase())
+                }
                 placeholder="SPRING15"
                 dir="ltr"
-                className="flex-1 rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 py-2 font-mono font-bold uppercase outline-none focus:border-[#304b3d] disabled:opacity-60"
+                className="flex-1 rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 py-2 font-mono font-bold uppercase outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15 disabled:opacity-60"
               />
               {!editingId && (
                 <button
                   type="button"
                   onClick={generateCode}
+                  aria-label={isFa ? 'تولید کد تصادفی' : 'Random code'}
                   title={isFa ? 'تولید کد تصادفی' : 'Random code'}
-                  className="rounded-xl border border-[#dce4db] bg-[#edf2eb] px-3 py-2 font-bold text-[#304b3d] hover:bg-[#dfecdc] cursor-pointer"
+                  className="min-h-10 min-w-10 rounded-xl border border-[#dce4db] bg-[#edf2eb] px-3 py-2 font-bold text-[#304b3d] hover:bg-[#dfecdc] cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4" />
                 </button>
@@ -388,10 +400,11 @@ export default function CouponManagementPanel({ isFa }: CouponManagementPanelPro
             </label>
             <input
               type="text"
+              maxLength={INPUT_LIMITS.title}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => setTitle(sanitizeTypedInput(e.target.value, INPUT_LIMITS.title))}
               placeholder={isFa ? 'مثلاً: تخفیف ویژه خرید اول' : 'Welcome discount'}
-              className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 py-2 outline-none focus:border-[#304b3d]"
+              className="w-full rounded-xl border border-[#dfe7dc] bg-[#f8faf7] px-3 py-2 outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
             />
           </div>
 
@@ -597,10 +610,11 @@ export default function CouponManagementPanel({ isFa }: CouponManagementPanelPro
           <Search className="w-4 h-4 text-[#73847b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            maxLength={INPUT_LIMITS.search}
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => setSearchQuery(sanitizeTypedInput(e.target.value, INPUT_LIMITS.search))}
             placeholder={isFa ? 'جستجوی کد یا عنوان...' : 'Search code or title...'}
-            className="w-full min-h-9 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-1.5 text-xs outline-none focus:border-[#304b3d]"
+            className="w-full min-h-10 rounded-xl border border-[#dce4db] bg-[#f7f6f2] pr-9 pl-3 py-1.5 text-xs outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15"
           />
         </div>
       </div>

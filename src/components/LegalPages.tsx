@@ -1,7 +1,8 @@
 import React from 'react';
 import { ArrowLeft, FileText, Lock, RotateCcw, ShieldCheck } from 'lucide-react';
 import { Language } from '../types';
-import dotVisionXLogo from '../assets/images/dotvisionx_logo_1795531797318.jpg';
+import { useCatalog } from '../contexts/AuthContext';
+import { resolveSiteBrandLogo } from '../utils/siteCms';
 import SEO from './SEO';
 import TopHeaderTools from './TopHeaderTools';
 import SiteFooter from './common/SiteFooter';
@@ -19,6 +20,9 @@ interface LegalPagesProps {
 export default function LegalPages({ page, language, onNavigate, onOpenCart }: LegalPagesProps) {
   const isFa = language === 'fa';
   const isHeaderVisible = useScrollHeaderVisible();
+  const { siteSettings } = useCatalog();
+  const brandLogoSrc = resolveSiteBrandLogo(siteSettings);
+  const brandName = isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn;
 
   const handleLinkClick = (path: string, e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -174,12 +178,12 @@ export default function LegalPages({ page, language, onNavigate, onOpenCart }: L
             className="flex shrink-0 items-center gap-2.5 text-sm font-black"
           >
             <img
-              src={dotVisionXLogo}
-              alt="dotVisionX"
+              src={brandLogoSrc}
+              alt={brandName}
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full object-cover border border-[#dce4db] shrink-0"
             />
-            <span>dotVisionX</span>
+            <span>{brandName}</span>
           </a>
 
           <nav className="hidden lg:flex items-center gap-6 text-xs font-bold text-[#617068]">

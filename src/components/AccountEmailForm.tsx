@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { localAuthMode } from '../lib/localAuth';
 import { Mail, CheckCircle2, ShieldAlert, Lock, RefreshCw, ArrowRight, ShieldCheck } from 'lucide-react';
+import { INPUT_LIMITS, sanitizeTypedInput } from '../utils/inputSanitizer';
 
 interface AccountEmailFormProps {
   language: 'fa' | 'en';
@@ -320,12 +321,13 @@ export default function AccountEmailForm({ language }: AccountEmailFormProps) {
                     <Mail className={`absolute top-2.5 ${isFa ? 'right-3' : 'left-3'} w-4 h-4 text-[#6d7e75]`} />
                     <input
                       type="email"
+                      maxLength={INPUT_LIMITS.email}
                       value={newEmail}
-                      onChange={(e) => setNewEmail(e.target.value)}
+                      onChange={(e) => setNewEmail(sanitizeTypedInput(e.target.value, INPUT_LIMITS.email))}
                       placeholder="name@example.com"
                       dir="ltr"
                       required
-                      className={`w-full bg-[#f7f6f2] border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-3' : 'pl-9 pr-3'} text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d]`}
+                      className={`w-full bg-[#f7f6f2] border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-3' : 'pl-9 pr-3'} text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                     />
                   </div>
                 </div>
@@ -339,12 +341,13 @@ export default function AccountEmailForm({ language }: AccountEmailFormProps) {
                       <Lock className={`absolute top-2.5 ${isFa ? 'right-3' : 'left-3'} w-4 h-4 text-[#6d7e75]`} />
                       <input
                         type="password"
+                        maxLength={128}
                         value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        onChange={(e) => setCurrentPassword(e.target.value.slice(0, 128))}
                         placeholder="••••••••"
                         dir="ltr"
                         required
-                        className={`w-full bg-[#f7f6f2] border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-3' : 'pl-9 pr-3'} text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d]`}
+                        className={`w-full bg-[#f7f6f2] border border-[#dce4db] rounded-xl py-2 ${isFa ? 'pr-9 pl-3' : 'pl-9 pr-3'} text-xs text-[#25332d] focus:outline-none focus:border-[#304b3d] focus:ring-2 focus:ring-[#304b3d]/15`}
                       />
                     </div>
                   </div>

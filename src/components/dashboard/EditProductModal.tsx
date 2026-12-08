@@ -27,6 +27,12 @@ import {
   toDateTimeLocalInput,
 } from '../../utils/discount';
 import { findDuplicateProductInStore } from '../../utils/productTitleUniqueness';
+import {
+  INPUT_LIMITS,
+  sanitizeTypedInput,
+  hasDisruptivePattern,
+  isSafeHttpOrRelativeUrl,
+} from '../../utils/inputSanitizer';
 
 export interface EditProductModalProps {
   product: ProductItem;
@@ -208,14 +214,30 @@ export function EditProductModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedFa = titleFa.trim();
-    const trimmedEn = titleEn.trim();
+    const trimmedFa = sanitizeTypedInput(titleFa, INPUT_LIMITS.title).trim();
+    const trimmedEn = sanitizeTypedInput(titleEn, INPUT_LIMITS.title).trim();
     if (!trimmedFa) {
       setStatusMsg(isFa ? 'نام فارسی محصول الزامی است.' : 'Persian product title is required.');
       return;
     }
     if (!trimmedEn || !/^[a-zA-Z0-9][a-zA-Z0-9 .&'_-]*$/.test(trimmedEn)) {
       setStatusMsg(isFa ? 'نام انگلیسی محصول الزامی است و باید با حروف لاتین وارد شود.' : 'Product English title is required and must use Latin characters.');
+      return;
+    }
+    if (
+      hasDisruptivePattern(trimmedFa) ||
+      hasDisruptivePattern(trimmedEn) ||
+      hasDisruptivePattern(descFa) ||
+      hasDisruptivePattern(descEn) ||
+      hasDisruptivePattern(tagsInput) ||
+      hasDisruptivePattern(unitLabelFa) ||
+      hasDisruptivePattern(unitLabelEn)
+    ) {
+      setStatusMsg(isFa ? 'کاراکترها یا الگوهای غیرمجاز در مشخصات محصول وجود دارد.' : 'Invalid characters detected in product details.');
+      return;
+    }
+    if (!isImageLocked && imageUrl.trim() && !isSafeHttpOrRelativeUrl(imageUrl)) {
+      setStatusMsg(isFa ? 'آدرس تصویر واردشده نامعتبر یا غیرمجاز است.' : 'Image URL must be a valid HTTP(S) or relative media path.');
       return;
     }
     const dupEdit = findDuplicateProductInStore(products, productSellerId, trimmedFa, trimmedEn, product.id);
@@ -417,7 +439,12 @@ export function EditProductModal({
                 : 'Edit Product Details & Image'}
             </span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isFa ? 'بستن' : 'Close'}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -493,8 +520,9 @@ export function EditProductModal({
               <input
                 type="text" inputMode="numeric"
                 required={effectiveRequirePrice}
+                maxLength={18}
                 value={formatPriceInput(price)}
-                onChange={event => setPrice(priceDigits(event.target.value))}
+                onChange={event => setPrice(priceDigits(event.target.value).slice(0, 14))}
                 placeholder={catRules.priceInquiryOnly ? (isFa ? 'اختیاری (به‌عنوان آخرین قیمت)' : 'Optional') : undefined}
                 className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-xs text-slate-100 ${
                   isRestocking && !catRules.priceInquiryOnly ? 'border-amber-400 ring-1 ring-amber-400/40' : 'border-white/10'
@@ -771,8 +799,9 @@ export function EditProductModal({
                   </div>
                   <input
                     type="text"
+                    maxLength={INPUT_LIMITS.url}
                     value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
+                    onChange={(e) => setImageUrl(sanitizeTypedInput(e.target.value, INPUT_LIMITS.url))}
                     placeholder="یا لینک مستقیمی مانند https://..."
                     className="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-200"
                   />
@@ -805,8 +834,9 @@ export function EditProductModal({
               </div>
               <input
                 type="text"
+                maxLength={INPUT_LIMITS.title}
                 value={titleFa}
-                onChange={(e) => setTitleFa(e.target.value)}
+                onChange={(e) => setTitleFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.title))}
                 required
                 className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100"
               />
@@ -828,8 +858,9 @@ export function EditProductModal({
               </div>
               <input
                 type="text"
+                maxLength={INPUT_LIMITS.title}
                 value={titleEn}
-                onChange={(e) => setTitleEn(e.target.value)}
+                onChange={(e) => setTitleEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.title))}
                 required
                 className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100"
               />
@@ -839,19 +870,27 @@ export function EditProductModal({
           {/* Descriptions */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-[11px] text-slate-400 block">{isFa ? 'توضیحات فارسی' : 'Description (Farsi)'}</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-400 block">{isFa ? 'توضیحات فارسی' : 'Description (Farsi)'}</label>
+                <span className="text-[10px] font-mono text-slate-500 tabular-nums">{descFa.length}/{INPUT_LIMITS.description}</span>
+              </div>
               <textarea
                 value={descFa}
-                onChange={(e) => setDescFa(e.target.value)}
+                maxLength={INPUT_LIMITS.description}
+                onChange={(e) => setDescFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.description, { multiline: true }))}
                 rows={2}
                 className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100 resize-none"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-slate-400 block">{isFa ? 'توضیحات انگلیسی' : 'Description (English)'}</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-400 block">{isFa ? 'توضیحات انگلیسی' : 'Description (English)'}</label>
+                <span className="text-[10px] font-mono text-slate-500 tabular-nums">{descEn.length}/{INPUT_LIMITS.description}</span>
+              </div>
               <textarea
                 value={descEn}
-                onChange={(e) => setDescEn(e.target.value)}
+                maxLength={INPUT_LIMITS.description}
+                onChange={(e) => setDescEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.description, { multiline: true }))}
                 rows={2}
                 className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100 resize-none"
               />
@@ -937,8 +976,9 @@ export function EditProductModal({
                 <label className="text-[11px] text-slate-400 block">{isFa ? 'هشتگ‌ها (با ویرگول)' : 'Tags (comma separated)'}</label>
                 <input
                   type="text"
+                  maxLength={320}
                   value={tagsInput}
-                  onChange={(e) => setTagsInput(e.target.value)}
+                  onChange={(e) => setTagsInput(sanitizeTypedInput(e.target.value, 320))}
                   className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100"
                 />
               </div>
@@ -993,8 +1033,9 @@ export function EditProductModal({
                 <span className="text-[10px] text-slate-400">{isFa ? 'واحد فارسی (مثلاً رول، تخته)' : 'Unit (Persian)'}</span>
                 <input
                   type="text"
+                  maxLength={INPUT_LIMITS.shortLabel}
                   value={unitLabelFa}
-                  onChange={e => setUnitLabelFa(e.target.value)}
+                  onChange={e => setUnitLabelFa(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
                   placeholder={catRules.unitLabelFa}
                   className="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100"
                 />
@@ -1004,8 +1045,9 @@ export function EditProductModal({
                 <input
                   type="text"
                   dir="ltr"
+                  maxLength={INPUT_LIMITS.shortLabel}
                   value={unitLabelEn}
-                  onChange={e => setUnitLabelEn(e.target.value)}
+                  onChange={e => setUnitLabelEn(sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel))}
                   placeholder={catRules.unitLabelEn}
                   className="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100"
                 />
@@ -1074,10 +1116,15 @@ export function EditProductModal({
                         <span className="text-[10px] text-slate-400">{isFa ? 'نام سایز (مثلاً ۶ متری)' : 'Size Label'}</span>
                         <input
                           type="text"
+                          maxLength={INPUT_LIMITS.shortLabel}
                           value={variant.label}
                           onChange={(e) =>
                             setSizeVariants((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, label: e.target.value } : row))
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? { ...row, label: sanitizeTypedInput(e.target.value, INPUT_LIMITS.shortLabel) }
+                                  : row
+                              )
                             )
                           }
                           placeholder={isFa ? 'مثلاً ۶ متری (۲×۳)' : 'e.g. 2x3m'}

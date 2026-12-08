@@ -53,6 +53,9 @@ import { localReviewsRouter } from "./backend/localReviews";
 import { localAddressesRouter } from "./backend/localAddresses";
 import { localCouponsRouter } from "./backend/localCoupons";
 import { localQuestionsRouter } from "./backend/localQuestions";
+import { localHeroRouter } from "./backend/localHeroRoutes";
+import { loadSiteSettings, siteSettingsRouter } from "./backend/siteSettings";
+import { containsDangerousPayload, INPUT_LIMITS, sanitizePlainText, validateSafeUrl } from "./backend/inputValidation";
 import {
   createRequestId,
   getRequestId,
@@ -1161,16 +1164,21 @@ function appendServerLog(
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
   if (localAuthEnabled) app.use('/api/local-auth', localAuthRouter);
   if (localAuthEnabled && localPool) app.use('/api/local-catalog/categories', localCategoriesRouter(localPool));
+  if (localAuthEnabled && localPool) app.use('/api/local-hero', localHeroRouter(localPool));
+  if (localAuthEnabled && localPool) app.use('/api/site-settings', siteSettingsRouter(localPool));
 
   const PUBLIC_PRODUCT_SUMMARY_COLUMNS = `
-    id, seller_id, seller_name, seller_name_en, title_fa, title_en,
-    LEFT(COALESCE(description_fa, ''), 220) AS description_fa,
-    LEFT(COALESCE(description_en, ''), 220) AS description_en,
-    image_url, category, category_slug, collection_id, tags, color, material,
-    created_at, has_nudity, width, height, ar_aspect_ratio, price,
-    stock_status, renewal_deadline_at, discount_percent, discount_starts_at,
-    discount_ends_at, discount_updated_at, unit_label_fa, unit_label_en,
-    max_order_qty, size_variants
+    p.id, p.seller_id, p.seller_name, p.seller_name_en, p.title_fa, p.title_en,
+    LEFT(COALESCE(p.description_fa, ''), 220) AS description_fa,
+    LEFT(COALESCE(p.description_en, ''), 220) AS description_en,
+    p.image_url, p.category, p.category_slug, p.collection_id, p.tags, p.color, p.material,
+    p.created_at, p.has_nudity, p.width, p.height, p.ar_aspect_ratio, p.price,
+    p.stock_status, p.renewal_deadline_at, p.discount_percent, p.discount_starts_at,
+    p.discount_ends_at, p.discount_updated_at, p.unit_label_fa, p.unit_label_en,
+    p.max_order_qty, p.size_variants,
+    COALESCE(sales_agg.sales_count, 0)::int AS sales_count,
+    COALESCE(rev_agg.avg_rating, 0)::float AS avg_rating,
+    COALESCE(rev_agg.review_count, 0)::int AS review_count
   `;
 
   function compactPublicProductRow(row: Record<string, any>): Record<string, any> {
@@ -1209,6 +1217,9 @@ function appendServerLog(
     if (row.unit_label_en) out.unit_label_en = row.unit_label_en;
     if (row.max_order_qty != null) out.max_order_qty = row.max_order_qty;
     if (Array.isArray(row.size_variants) && row.size_variants.length > 0) out.size_variants = row.size_variants;
+    if (row.sales_count != null && Number(row.sales_count) > 0) out.sales_count = Number(row.sales_count);
+    if (row.avg_rating != null && Number(row.avg_rating) > 0) out.avg_rating = Number(row.avg_rating);
+    if (row.review_count != null && Number(row.review_count) > 0) out.review_count = Number(row.review_count);
     return out;
   }
 
@@ -1216,12 +1227,33 @@ function appendServerLog(
     if (!localPool) return sendErrorResponse(res, 503, 'Database unavailable.');
     try {
       const entry = await getOrLoadPublicBootstrap(async () => {
-        const [categoriesRes, collectionsRes, slidesRes, sellersRes, productsRes] = await Promise.all([
-          localPool.query('SELECT id, slug, name_fa, name_en, description_fa, description_en, base_type, filters_config, hashtags, materials_config, cover_image, sort_order, is_active, unit_label_fa, unit_label_en, max_order_qty, price_inquiry_only, show_last_price_on_inquiry, has_size_variants, created_at FROM public.categories ORDER BY sort_order, id'),
+        const [categoriesRes, collectionsRes, slidesRes, sellersRes, productsRes, siteSettings] = await Promise.all([
+          localPool.query('SELECT id, slug, slug_aliases, name_fa, name_en, description_fa, description_en, base_type, filters_config, hashtags, materials_config, cover_image, sort_order, is_active, unit_label_fa, unit_label_en, max_order_qty, price_inquiry_only, show_last_price_on_inquiry, has_size_variants, created_at FROM public.categories ORDER BY sort_order, id'),
           localPool.query('SELECT id, seller_id, name_fa, name_en, slug, description, sort_order, discount_percent, discount_starts_at, discount_ends_at, discount_updated_at FROM public.store_collections ORDER BY sort_order, id'),
-          localPool.query('SELECT id, label, title, description, action_label, target_type, target_value, image_url, overlay_enabled, overlay_color, sort_order, is_active, created_at FROM public.hero_slides WHERE is_active = true ORDER BY sort_order, created_at'),
+          localPool.query('SELECT id, label, title, description, action_label, COALESCE(action_enabled, true) AS action_enabled, target_type, target_value, image_url, overlay_enabled, overlay_color, sort_order, is_active, created_at FROM public.hero_slides WHERE is_active = true ORDER BY sort_order, created_at'),
           localPool.query("SELECT uid, display_name, display_name_en, role, allow_direct_chat, company_logo, company_slogan, company_description, location, COALESCE(store_sort_order, 1000) AS store_sort_order, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at ASC"),
-          localPool.query(`SELECT ${PUBLIC_PRODUCT_SUMMARY_COLUMNS} FROM public.products WHERE approved = true AND COALESCE(moderation_status, 'approved') = 'approved' ORDER BY created_at DESC`),
+          localPool.query(`
+            SELECT ${PUBLIC_PRODUCT_SUMMARY_COLUMNS}
+              FROM public.products p
+              LEFT JOIN (
+                SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0)::int AS sales_count
+                  FROM public.order_items oi
+                  JOIN public.orders o ON o.id = oi.order_id
+                 WHERE o.status <> 'cancelled' AND COALESCE(o.payment_status, '') <> 'rejected'
+                 GROUP BY oi.product_id
+              ) sales_agg ON sales_agg.product_id = p.id
+              LEFT JOIN (
+                SELECT product_id,
+                       ROUND(AVG(rating)::numeric, 2)::float AS avg_rating,
+                       COUNT(*)::int AS review_count
+                  FROM public.product_reviews
+                 WHERE COALESCE(moderation_status, 'approved') = 'approved'
+                 GROUP BY product_id
+              ) rev_agg ON rev_agg.product_id = p.id
+             WHERE p.approved = true AND COALESCE(p.moderation_status, 'approved') = 'approved'
+             ORDER BY p.created_at DESC
+          `),
+          loadSiteSettings(localPool),
         ]);
         const json = JSON.stringify({
           categories: categoriesRes.rows,
@@ -1229,6 +1261,7 @@ function appendServerLog(
           slides: slidesRes.rows,
           sellers: sellersRes.rows,
           products: productsRes.rows.map(compactPublicProductRow),
+          siteSettings,
         });
         const etag = `"${crypto.createHash('sha1').update(json).digest('hex')}"`;
         return { json, etag };
@@ -1255,17 +1288,37 @@ function appendServerLog(
     }
     try {
       const result = await localPool.query(
-        `SELECT id, seller_id, seller_name, seller_name_en, title_fa, title_en,
-                description_fa, description_en, image_url, category, category_slug,
-                collection_id, tags, color, material, created_at, has_nudity, width,
-                height, ar_aspect_ratio, price, stock_status, renewal_deadline_at,
-                discount_percent, discount_starts_at, discount_ends_at,
-                discount_updated_at, unit_label_fa, unit_label_en, max_order_qty,
-                size_variants
-           FROM public.products
-          WHERE id = $1
-            AND approved = true
-            AND COALESCE(moderation_status, 'approved') = 'approved'
+        `SELECT p.id, p.seller_id, p.seller_name, p.seller_name_en, p.title_fa, p.title_en,
+                p.description_fa, p.description_en, p.image_url, p.category, p.category_slug,
+                p.collection_id, p.tags, p.color, p.material, p.created_at, p.has_nudity, p.width,
+                p.height, p.ar_aspect_ratio, p.price, p.stock_status, p.renewal_deadline_at,
+                p.discount_percent, p.discount_starts_at, p.discount_ends_at,
+                p.discount_updated_at, p.unit_label_fa, p.unit_label_en, p.max_order_qty,
+                p.size_variants,
+                COALESCE((
+                  SELECT SUM(oi.quantity)::int
+                    FROM public.order_items oi
+                    JOIN public.orders o ON o.id = oi.order_id
+                   WHERE oi.product_id = p.id
+                     AND o.status <> 'cancelled'
+                     AND COALESCE(o.payment_status, '') <> 'rejected'
+                ), 0)::int AS sales_count,
+                COALESCE((
+                  SELECT ROUND(AVG(r.rating)::numeric, 2)::float
+                    FROM public.product_reviews r
+                   WHERE r.product_id = p.id
+                     AND COALESCE(r.moderation_status, 'approved') = 'approved'
+                ), 0)::float AS avg_rating,
+                COALESCE((
+                  SELECT COUNT(*)::int
+                    FROM public.product_reviews r
+                   WHERE r.product_id = p.id
+                     AND COALESCE(r.moderation_status, 'approved') = 'approved'
+                ), 0)::int AS review_count
+           FROM public.products p
+          WHERE p.id = $1
+            AND p.approved = true
+            AND COALESCE(p.moderation_status, 'approved') = 'approved'
           LIMIT 1`,
         [productId]
       );
@@ -1338,6 +1391,10 @@ function appendServerLog(
           ? 'COALESCE(p.price, 0) ASC, p.created_at DESC'
           : sortRaw === 'price-high'
           ? 'COALESCE(p.price, 0) DESC, p.created_at DESC'
+          : sortRaw === 'best-selling'
+          ? "CASE WHEN COALESCE(p.stock_status, 'in_stock') = 'in_stock' THEN 0 ELSE 1 END ASC, COALESCE(sales_agg.sales_count, 0) DESC, COALESCE(rev_agg.avg_rating, 0) DESC, p.created_at DESC"
+          : sortRaw === 'popular'
+          ? "CASE WHEN COALESCE(p.stock_status, 'in_stock') = 'in_stock' THEN 0 ELSE 1 END ASC, COALESCE(rev_agg.avg_rating, 0) DESC, COALESCE(rev_agg.review_count, 0) DESC, COALESCE(sales_agg.sales_count, 0) DESC, p.created_at DESC"
           : 'p.created_at DESC';
 
       const countRes = await localPool.query(
@@ -1357,9 +1414,27 @@ function appendServerLog(
                 p.created_at, p.has_nudity, p.width, p.height, p.ar_aspect_ratio, p.price,
                 p.stock_status, p.renewal_deadline_at, p.discount_percent, p.discount_starts_at,
                 p.discount_ends_at, p.discount_updated_at, p.unit_label_fa, p.unit_label_en,
-                p.max_order_qty, p.size_variants
+                p.max_order_qty, p.size_variants,
+                COALESCE(sales_agg.sales_count, 0)::int AS sales_count,
+                COALESCE(rev_agg.avg_rating, 0)::float AS avg_rating,
+                COALESCE(rev_agg.review_count, 0)::int AS review_count
            FROM public.products p
            LEFT JOIN public.users u ON u.uid = p.seller_id
+           LEFT JOIN (
+             SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0)::int AS sales_count
+               FROM public.order_items oi
+               JOIN public.orders o ON o.id = oi.order_id
+              WHERE o.status <> 'cancelled' AND COALESCE(o.payment_status, '') <> 'rejected'
+              GROUP BY oi.product_id
+           ) sales_agg ON sales_agg.product_id = p.id
+           LEFT JOIN (
+             SELECT product_id,
+                    ROUND(AVG(rating)::numeric, 2)::float AS avg_rating,
+                    COUNT(*)::int AS review_count
+               FROM public.product_reviews
+              WHERE COALESCE(moderation_status, 'approved') = 'approved'
+              GROUP BY product_id
+           ) rev_agg ON rev_agg.product_id = p.id
           WHERE ${whereSql}
           ORDER BY ${orderBySql}
           LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -1403,7 +1478,7 @@ function appendServerLog(
 
   if (localAuthEnabled && localPool) app.use('/api/local-catalog', localCatalogRouter(localPool));
   if (localAuthEnabled && localPool) app.use('/api/local-orders', localOrdersRouter(localPool));
-  if (localAuthEnabled && localPool) app.use('/api/local-reviews', localReviewsRouter(localPool));
+  if (localAuthEnabled && localPool) app.use('/api/local-reviews', localReviewsRouter(localPool, DATA_DIR));
   if (localAuthEnabled && localPool) app.use('/api/local-addresses', localAddressesRouter(localPool));
   if (localAuthEnabled && localPool) app.use('/api/local-coupons', localCouponsRouter(localPool));
   if (localAuthEnabled && localPool) app.use('/api/local-questions', localQuestionsRouter(localPool));
@@ -1633,38 +1708,6 @@ function appendServerLog(
         return res.status(201).json({ status: 'success' });
       } catch { return res.status(503).json({ error: 'Interaction could not be saved.' }); }
     });
-    app.get('/api/local-hero', async (_req, res) => {
-      try {
-        if (!localPool) throw new Error('Database unavailable');
-        return res.json({ slides: (await localPool.query('SELECT * FROM public.hero_slides ORDER BY sort_order, created_at')).rows });
-      } catch { return res.status(503).json({ error: 'Hero slides unavailable.' }); }
-    });
-    app.put('/api/local-hero/:id', async (req, res) => {
-      if (!await requireAdmin(req, res)) return;
-      const slide = req.body || {};
-      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(req.params.id) || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 200 || typeof slide.image_url !== 'string' || !slide.image_url.trim() || slide.image_url.length > 2000 || /^(data|blob|javascript):/i.test(slide.image_url) || !['category', 'studio', 'premade-decor', 'url'].includes(slide.target_type) || !Number.isSafeInteger(slide.sort_order)) return res.status(400).json({ error: 'Invalid slide.' });
-      try {
-        if (!localPool) throw new Error('Database unavailable');
-        const result = await localPool.query(`INSERT INTO public.hero_slides (id,label,title,description,action_label,target_type,target_value,image_url,overlay_enabled,overlay_color,sort_order,is_active,created_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-          ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label,title=EXCLUDED.title,description=EXCLUDED.description,action_label=EXCLUDED.action_label,target_type=EXCLUDED.target_type,target_value=EXCLUDED.target_value,image_url=EXCLUDED.image_url,overlay_enabled=EXCLUDED.overlay_enabled,overlay_color=EXCLUDED.overlay_color,sort_order=EXCLUDED.sort_order,is_active=EXCLUDED.is_active RETURNING *`,
-          [req.params.id, String(slide.label || '').slice(0, 200), slide.title.trim(), String(slide.description || '').slice(0, 2000), String(slide.action_label || '').slice(0, 200), slide.target_type, String(slide.target_value || '').slice(0, 2000), slide.image_url, slide.overlay_enabled !== false, String(slide.overlay_color || '#14271e').slice(0, 30), slide.sort_order, slide.is_active !== false, Number.isSafeInteger(slide.created_at) ? slide.created_at : Date.now()]);
-        invalidatePublicBootstrapCache();
-        return res.json({ slide: result.rows[0] });
-      } catch { return res.status(503).json({ error: 'Hero slide could not be saved.' }); }
-    });
-    app.delete('/api/local-hero/:id', async (req, res) => {
-      if (!await requireAdmin(req, res)) return;
-      try {
-        if (!localPool) throw new Error('Database unavailable');
-        const result = await localPool.query('DELETE FROM public.hero_slides WHERE id = $1 RETURNING id', [req.params.id]);
-        if (result.rowCount) {
-          invalidatePublicBootstrapCache();
-          return res.json({ status: 'success' });
-        }
-        return res.status(404).json({ error: 'Slide not found.' });
-      } catch { return res.status(503).json({ error: 'Hero slide could not be deleted.' }); }
-    });
     app.get('/api/local-contact', async (req, res) => {
       if (!await requireAdmin(req, res)) return;
       try {
@@ -1677,24 +1720,33 @@ function appendServerLog(
       const { authUser, suspendedError } = await resolveOptionalAuthUser(req);
       if (suspendedError) return res.status(403).json({ error: suspendedError });
       const { name, phone, email, message, type, productRef } = req.body || {};
-      if (typeof name !== 'string' || !name.trim() || typeof message !== 'string' || !message.trim() || message.length > 4000 || name.length > 100 || (phone != null && (typeof phone !== 'string' || phone.length > 30)) || (email != null && (typeof email !== 'string' || email.length > 254))) return res.status(400).json({ error: 'Invalid contact message.' });
+      const nameRes = sanitizePlainText(name, INPUT_LIMITS.name);
+      const messageRes = sanitizePlainText(message, INPUT_LIMITS.message, { multiline: true });
+      const phoneRes = sanitizePlainText(phone ?? '', INPUT_LIMITS.phone);
+      const emailRes = sanitizePlainText(email ?? '', INPUT_LIMITS.email);
+      if (!nameRes.ok || !nameRes.value || !messageRes.ok || !messageRes.value || !phoneRes.ok || !emailRes.ok) {
+        return res.status(400).json({ error: nameRes.reason || messageRes.reason || phoneRes.reason || emailRes.reason || 'Invalid contact message.' });
+      }
       try {
         if (!localPool) throw new Error('Database unavailable');
         const id = `contact-${crypto.randomUUID()}`;
         const result = await localPool.query(`INSERT INTO public.contact_messages
           (id, user_id, user_name, user_email, sender_name, sender_phone, sender_email, message, type, product_ref)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-          [id, authUser?.uid || guestChatId(req) || null, authUser?.displayName || name.trim(), authUser?.email || email || '', name.trim(), phone || '', email || '', message.trim(), type === 'price_inquiry' ? 'price_inquiry' : 'contact', productRef && typeof productRef === 'object' ? productRef : null]);
+          [id, authUser?.uid || guestChatId(req) || null, authUser?.displayName || nameRes.value, authUser?.email || emailRes.value, nameRes.value, phoneRes.value, emailRes.value, messageRes.value, type === 'price_inquiry' ? 'price_inquiry' : 'contact', productRef && typeof productRef === 'object' ? productRef : null]);
         return res.status(201).json({ message: result.rows[0] });
       } catch { return res.status(503).json({ error: 'Contact message could not be saved.' }); }
     });
     app.post('/api/local-contact/:id', async (req, res) => {
       if (!await requireAdmin(req, res)) return;
       const { status, reply } = req.body || {};
-      if (!['read', 'replied'].includes(status) || (status === 'replied' && (typeof reply !== 'string' || !reply.trim() || reply.length > 4000))) return res.status(400).json({ error: 'Invalid update.' });
+      const replyRes = status === 'replied' ? sanitizePlainText(reply, INPUT_LIMITS.answer, { multiline: true }) : { ok: true, value: '' };
+      if (!['read', 'replied'].includes(status) || (status === 'replied' && (!replyRes.ok || !replyRes.value))) {
+        return res.status(400).json({ error: (replyRes as any)?.reason || 'Invalid update.' });
+      }
       try {
         if (!localPool) throw new Error('Database unavailable');
-        const result = await localPool.query('UPDATE public.contact_messages SET status = $1, reply = CASE WHEN $1 = $2 THEN $3 ELSE reply END, replied_at = CASE WHEN $1 = $2 THEN $4 ELSE replied_at END WHERE id = $5 RETURNING id', [status, 'replied', reply || null, Date.now(), req.params.id]);
+        const result = await localPool.query('UPDATE public.contact_messages SET status = $1, reply = CASE WHEN $1 = $2 THEN $3 ELSE reply END, replied_at = CASE WHEN $1 = $2 THEN $4 ELSE replied_at END WHERE id = $5 RETURNING id', [status, 'replied', replyRes.value || null, Date.now(), req.params.id]);
         return result.rowCount ? res.json({ status: 'success' }) : res.status(404).json({ error: 'Message not found.' });
       } catch { return res.status(503).json({ error: 'Contact message could not be updated.' }); }
     });
@@ -2236,8 +2288,11 @@ function appendServerLog(
     try {
       const phone = normalizeMobileNumber(req.body?.phone);
       const rawCode = toAsciiDigits(String(req.body?.code || "")).replace(/\D/g, "");
-      const requestedDisplayName =
-        typeof req.body?.displayName === "string" ? req.body.displayName.trim().slice(0, 80) : "";
+      const displayNameRes = sanitizePlainText(req.body?.displayName ?? "", INPUT_LIMITS.name);
+      if (!displayNameRes.ok) {
+        return res.status(400).json({ error: displayNameRes.reason || "نام نمایشی نامعتبر است." });
+      }
+      const requestedDisplayName = displayNameRes.value;
 
       if (!phone) {
         return res.status(400).json({ error: "شماره موبایل نامعتبر است." });
@@ -2421,6 +2476,10 @@ function appendServerLog(
     const { email, password, displayName, role, acceptedTerms } = req.body || {};
     if (![email, password, displayName].every((value) => typeof value === "string")) {
       return res.status(400).json({ error: "Invalid registration details." });
+    }
+    const displayNameCheck = sanitizePlainText(displayName, INPUT_LIMITS.name);
+    if (!displayNameCheck.ok || !displayNameCheck.value) {
+      return res.status(400).json({ error: displayNameCheck.reason || "نام نمایشی معتبر نیست." });
     }
     if (acceptedTerms !== true) {
       return res.status(400).json({ error: "مطالعه و تایید قوانین و مقررات سامانه برای ثبت‌نام الزامی است." });
@@ -3859,20 +3918,36 @@ ${articleItems.join("\n")}
     if (!authCtx) return;
     const body = req.body || {};
     const validTypes: SeoEntityType[] = ["product", "article", "category", "store", "page"];
-    if (!validTypes.includes(body.entityType) || typeof body.entityKey !== "string" || !body.entityKey.trim() || body.entityKey.length > 300) {
+    if (!validTypes.includes(body.entityType) || typeof body.entityKey !== "string" || !body.entityKey.trim() || body.entityKey.length > 300 || containsDangerousPayload(body.entityKey)) {
       return res.status(400).json({ error: "نوع یا شناسه صفحه سئو معتبر نیست." });
     }
+    const titleFaCheck = sanitizePlainText(body.titleFa ?? "", 160);
+    const descFaCheck = sanitizePlainText(body.descriptionFa ?? "", 400, { multiline: true });
+    const titleEnCheck = sanitizePlainText(body.titleEn ?? "", 160);
+    const descEnCheck = sanitizePlainText(body.descriptionEn ?? "", 400, { multiline: true });
+    const canonicalCheck = validateSafeUrl(body.canonicalUrl ?? "", { allowRelative: true, maxLength: 400 });
+    const ogImageCheck = validateSafeUrl(body.ogImage ?? "", { allowRelative: true, maxLength: INPUT_LIMITS.url });
+    if (!titleFaCheck.ok || !descFaCheck.ok || !titleEnCheck.ok || !descEnCheck.ok || !canonicalCheck.ok || !ogImageCheck.ok) {
+      return res.status(400).json({ error: "فیلدهای سئو شامل کاراکتر غیرمجاز یا آدرس نامعتبر هستند." });
+    }
+    const cleanKeywords = Array.isArray(body.focusKeywords)
+      ? body.focusKeywords
+          .map((kw: unknown) => sanitizePlainText(kw ?? "", INPUT_LIMITS.tag))
+          .filter((r) => r.ok && r.value)
+          .map((r) => r.value)
+          .slice(0, 15)
+      : [];
     try {
       const saved = await upsertSeoOverride(localPool, localAuthEnabled, seoOverrideDiskAdapter, {
         entityType: body.entityType,
         entityKey: body.entityKey.trim(),
-        titleFa: typeof body.titleFa === "string" ? body.titleFa.slice(0, 160) : null,
-        descriptionFa: typeof body.descriptionFa === "string" ? body.descriptionFa.slice(0, 400) : null,
-        titleEn: typeof body.titleEn === "string" ? body.titleEn.slice(0, 160) : null,
-        descriptionEn: typeof body.descriptionEn === "string" ? body.descriptionEn.slice(0, 400) : null,
-        focusKeywords: Array.isArray(body.focusKeywords) ? body.focusKeywords : [],
-        canonicalUrl: typeof body.canonicalUrl === "string" ? body.canonicalUrl.slice(0, 400) : null,
-        ogImage: typeof body.ogImage === "string" ? body.ogImage.slice(0, 500) : null,
+        titleFa: titleFaCheck.value || null,
+        descriptionFa: descFaCheck.value || null,
+        titleEn: titleEnCheck.value || null,
+        descriptionEn: descEnCheck.value || null,
+        focusKeywords: cleanKeywords,
+        canonicalUrl: canonicalCheck.value || null,
+        ogImage: ogImageCheck.value || null,
         noIndex: Boolean(body.noIndex),
         updatedBy: authCtx.authUser.uid,
       });
@@ -3951,31 +4026,56 @@ ${articleItems.join("\n")}
       if (inferredKind === "seo_override") {
         const validTypes: SeoEntityType[] = ["product", "article", "category", "store", "page"];
         const entityType = validTypes.includes(payload.entityType) ? payload.entityType : "page";
-        const entityKey = String(payload.entityKey || "/").trim();
+        const entityKey = String(payload.entityKey || "/").trim().slice(0, 300);
+        const titleFaRes = sanitizePlainText(payload.titleFa ?? "", 160);
+        const descFaRes = sanitizePlainText(payload.descriptionFa ?? "", 400, { multiline: true });
+        const titleEnRes = sanitizePlainText(payload.titleEn ?? "", 160);
+        const descEnRes = sanitizePlainText(payload.descriptionEn ?? "", 400, { multiline: true });
+        const canonicalRes = validateSafeUrl(payload.canonicalUrl ?? "", { allowRelative: true, maxLength: 400 });
+        const ogRes = validateSafeUrl(payload.ogImage ?? "", { allowRelative: true, maxLength: INPUT_LIMITS.url });
+        if (containsDangerousPayload(entityKey) || !titleFaRes.ok || !descFaRes.ok || !titleEnRes.ok || !descEnRes.ok || !canonicalRes.ok || !ogRes.ok) {
+          return res.status(400).json({ error: "فیلدهای متای سئو در JSON شامل عبارت غیرمجاز است." });
+        }
         const saved = await upsertSeoOverride(localPool, localAuthEnabled, seoOverrideDiskAdapter, {
           entityType,
           entityKey,
-          titleFa: typeof payload.titleFa === "string" ? payload.titleFa.slice(0, 160) : null,
-          descriptionFa: typeof payload.descriptionFa === "string" ? payload.descriptionFa.slice(0, 400) : null,
-          titleEn: typeof payload.titleEn === "string" ? payload.titleEn.slice(0, 160) : null,
-          descriptionEn: typeof payload.descriptionEn === "string" ? payload.descriptionEn.slice(0, 400) : null,
-          focusKeywords: Array.isArray(payload.focusKeywords) ? payload.focusKeywords : [],
-          canonicalUrl: typeof payload.canonicalUrl === "string" ? payload.canonicalUrl.slice(0, 400) : null,
-          ogImage: typeof payload.ogImage === "string" ? payload.ogImage.slice(0, 500) : null,
+          titleFa: titleFaRes.value || null,
+          descriptionFa: descFaRes.value || null,
+          titleEn: titleEnRes.value || null,
+          descriptionEn: descEnRes.value || null,
+          focusKeywords: Array.isArray(payload.focusKeywords)
+            ? payload.focusKeywords
+                .map((kw: unknown) => sanitizePlainText(kw ?? "", INPUT_LIMITS.tag))
+                .filter((r) => r.ok && r.value)
+                .map((r) => r.value)
+                .slice(0, 15)
+            : [],
+          canonicalUrl: canonicalRes.value || null,
+          ogImage: ogRes.value || null,
           noIndex: Boolean(payload.noIndex),
           updatedBy: authCtx.authUser.uid,
         });
         return res.status(201).json({ kind: "seo_override", override: saved });
       }
 
-      const titleFa = typeof payload.titleFa === "string" ? payload.titleFa.trim() : "";
-      const contentFa = typeof payload.contentFa === "string" ? payload.contentFa.trim() : "";
-      if (!titleFa || !contentFa || contentFa.length < 40) {
-        return res.status(400).json({ error: "فیلدهای titleFa و contentFa (حداقل ۴۰ کاراکتر) برای ثبت مقاله الزامی هستند." });
+      const artTitleFaRes = sanitizePlainText(payload.titleFa ?? "", 200);
+      const artContentFaRes = sanitizePlainText(payload.contentFa ?? "", 40000, { multiline: true });
+      if (!artTitleFaRes.ok || !artTitleFaRes.value || !artContentFaRes.ok || artContentFaRes.value.length < 40) {
+        return res.status(400).json({ error: "فیلدهای titleFa و contentFa (حداقل ۴۰ کاراکتر و بدون کد مخرب) برای ثبت مقاله الزامی هستند." });
+      }
+      const artTitleEnRes = sanitizePlainText(payload.titleEn ?? "", 200);
+      const artCatFaRes = sanitizePlainText(payload.categoryFa ?? "", INPUT_LIMITS.shortLabel);
+      const artReadTimeRes = sanitizePlainText(payload.readTimeFa ?? "", INPUT_LIMITS.shortLabel);
+      const artSummaryFaRes = sanitizePlainText(payload.summaryFa ?? "", INPUT_LIMITS.message, { multiline: true });
+      const artSummaryEnRes = sanitizePlainText(payload.summaryEn ?? "", INPUT_LIMITS.message, { multiline: true });
+      const artAuthorRes = sanitizePlainText(payload.author ?? "", INPUT_LIMITS.name);
+      const artCoverRes = validateSafeUrl(payload.coverImage ?? "", { allowRelative: true, maxLength: INPUT_LIMITS.url });
+      if (!artTitleEnRes.ok || !artCatFaRes.ok || !artReadTimeRes.ok || !artSummaryFaRes.ok || !artSummaryEnRes.ok || !artAuthorRes.ok || !artCoverRes.ok) {
+        return res.status(400).json({ error: "مقادیر مقاله شامل کاراکتر یا لینک غیرمجاز است." });
       }
 
       const rawSlug = typeof payload.slug === "string" ? payload.slug.trim().toLowerCase() : "";
-      const cleanSlug = rawSlug.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || `guide-${Date.now()}`;
+      const cleanSlug = rawSlug.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || `guide-${Date.now()}`;
       const articleId =
         typeof payload.id === "string" && /^[a-zA-Z0-9_-]{3,120}$/.test(payload.id)
           ? payload.id
@@ -3983,26 +4083,29 @@ ${articleItems.join("\n")}
 
       const finalArticle = {
         id: articleId,
-        titleFa,
-        titleEn: typeof payload.titleEn === "string" && payload.titleEn.trim() ? payload.titleEn.trim() : titleFa,
+        titleFa: artTitleFaRes.value,
+        titleEn: artTitleEnRes.value || artTitleFaRes.value,
         slug: `${cleanSlug}-${String(Date.now()).slice(-4)}`,
-        categoryFa: typeof payload.categoryFa === "string" && payload.categoryFa.trim() ? payload.categoryFa.trim() : "راهنمای چیدمان",
+        categoryFa: artCatFaRes.value || "راهنمای چیدمان",
         categoryEn: "Interior Decor Guide",
-        readTimeFa: typeof payload.readTimeFa === "string" && payload.readTimeFa.trim() ? payload.readTimeFa.trim() : "۵ دقیقه مطالعه",
+        readTimeFa: artReadTimeRes.value || "۵ دقیقه مطالعه",
         targetKeywords: Array.isArray(payload.targetKeywords)
-          ? payload.targetKeywords.map((k: any) => String(k || "").trim()).filter(Boolean).slice(0, 12)
+          ? payload.targetKeywords
+              .map((k: unknown) => sanitizePlainText(k ?? "", INPUT_LIMITS.tag))
+              .filter((r) => r.ok && r.value)
+              .map((r) => r.value)
+              .slice(0, 12)
           : ["دکوراسیون داخلی", "dotVisionX"],
         seoScore: Math.min(100, Math.max(60, Number(payload.seoScore || 94))),
         estimatedMonthlyTraffic: Math.max(100, Number(payload.estimatedMonthlyTraffic || 2500)),
-        summaryFa: typeof payload.summaryFa === "string" && payload.summaryFa.trim() ? payload.summaryFa.trim() : titleFa,
-        summaryEn: typeof payload.summaryEn === "string" ? payload.summaryEn.trim() : "",
-        contentFa,
-        author: typeof payload.author === "string" && payload.author.trim() ? payload.author.trim() : `تحریریه ${SEO_SITE_NAME_FA}`,
+        summaryFa: artSummaryFaRes.value || artTitleFaRes.value,
+        summaryEn: artSummaryEnRes.value || "",
+        contentFa: artContentFaRes.value,
+        author: artAuthorRes.value || `تحریریه ${SEO_SITE_NAME_FA}`,
         publishedAt: new Date().toLocaleDateString("fa-IR", { year: "numeric", month: "long", day: "numeric" }),
         coverImage:
-          typeof payload.coverImage === "string" && /^https?:\/\//i.test(payload.coverImage)
-            ? payload.coverImage
-            : "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=1200&auto=format&fit=crop",
+          artCoverRes.value ||
+          "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=1200&auto=format&fit=crop",
         isAiGenerated: true,
       };
 
@@ -4684,6 +4787,17 @@ ${articleItems.join("\n")}
     if (!article || typeof article !== "object" || !article.id || !article.titleFa || !article.contentFa) {
       return res.status(400).json({ error: "Invalid article data" });
     }
+    const artTitleCheck = sanitizePlainText(article.titleFa, 200);
+    const artContentCheck = sanitizePlainText(article.contentFa, 60000, { multiline: true });
+    const artSummaryCheck = sanitizePlainText(article.summaryFa ?? "", INPUT_LIMITS.message, { multiline: true });
+    const artCoverCheck = validateSafeUrl(article.coverImage ?? "", { allowRelative: true, maxLength: INPUT_LIMITS.url });
+    if (!artTitleCheck.ok || !artTitleCheck.value || !artContentCheck.ok || !artContentCheck.value || !artSummaryCheck.ok || !artCoverCheck.ok) {
+      return res.status(400).json({ error: "محتوای مقاله شامل کاراکتر غیرمجاز یا لینک نامعتبر است." });
+    }
+    article.titleFa = artTitleCheck.value;
+    article.contentFa = artContentCheck.value;
+    if (article.summaryFa != null) article.summaryFa = artSummaryCheck.value;
+    if (article.coverImage != null) article.coverImage = artCoverCheck.value;
 
     if (localAuthEnabled && resaveLocalArticle) {
       try {
@@ -4908,7 +5022,11 @@ ${articleItems.join("\n")}
     if ((text != null && typeof text !== 'string') || (requestedSellerId != null && typeof requestedSellerId !== 'string') || (requestedSellerName != null && typeof requestedSellerName !== 'string') || (productRef != null && (typeof productRef !== 'object' || Array.isArray(productRef)))) {
       return res.status(400).json({ error: 'Invalid chat message.' });
     }
-    if (!text && !productRef && !attachmentUrl) {
+    const textCheck = sanitizePlainText(text ?? '', INPUT_LIMITS.message, { multiline: true });
+    if (!textCheck.ok) {
+      return res.status(400).json({ error: textCheck.reason || 'متن پیام معتبر نیست.' });
+    }
+    if (!textCheck.value && !productRef && !attachmentUrl) {
       return res.status(400).json({ error: "Text, attachmentUrl, or productRef is required" });
     }
 
@@ -4974,7 +5092,7 @@ ${articleItems.join("\n")}
       sellerId: effectiveTargetRole === "seller" ? rawSellerId : undefined,
       sellerName: effectiveTargetRole === "seller" ? rawSellerName : undefined,
       routedToAdmin: effectiveTargetRole === "admin" || chatSettingsDb.ccSellerChatsToAdmin,
-      text: (text || "").trim().slice(0, 4000),
+      text: textCheck.value,
       attachmentUrl: attachmentCheck.url,
       attachmentExpiresAt: attachmentCheck.url ? createdAt + CHAT_ATTACHMENT_TTL_MS : undefined,
       type: type === "price_inquiry" ? "price_inquiry" : "chat",
@@ -5214,7 +5332,11 @@ ${articleItems.join("\n")}
     if (!allowed && authCtx.authUser.role !== "admin") {
       return res.status(403).json({ error: "دسترسی چت مستقیم این فروشگاه توسط مدیرکل غیرفعال است." });
     }
-    if (!threadId || (!text && !attachmentUrl)) {
+    const replyCheck = sanitizePlainText(text ?? "", INPUT_LIMITS.message, { multiline: true });
+    if (!replyCheck.ok) {
+      return res.status(400).json({ error: replyCheck.reason || "متن پاسخ معتبر نیست." });
+    }
+    if (!threadId || (!replyCheck.value && !attachmentUrl)) {
       return res.status(400).json({ error: "threadId and text/attachmentUrl are required" });
     }
 
@@ -5249,7 +5371,7 @@ ${articleItems.join("\n")}
       sellerId: (sId || threadSellerId || "").trim() || undefined,
       sellerName: (sName || existingThreadMsgs[0]?.sellerName || "").trim() || undefined,
       routedToAdmin: chatSettingsDb.ccSellerChatsToAdmin,
-      text: (text || "").trim().slice(0, 4000),
+      text: replyCheck.value,
       attachmentUrl: sellerAttachmentCheck.url,
       attachmentExpiresAt: sellerAttachmentCheck.url ? sellerReplyCreatedAt + CHAT_ATTACHMENT_TTL_MS : undefined,
       type: "chat",
@@ -5286,7 +5408,11 @@ ${articleItems.join("\n")}
 
     const { threadId, text, adminName, attachmentUrl, targetUserName: providedUserName, targetUserEmail } = req.body || {};
     if (typeof threadId !== 'string' || (text != null && typeof text !== 'string') || (adminName != null && typeof adminName !== 'string') || (attachmentUrl != null && typeof attachmentUrl !== 'string')) return res.status(400).json({ error: 'Invalid reply.' });
-    if (!threadId || (!text && !attachmentUrl)) {
+    const adminReplyCheck = sanitizePlainText(text ?? "", INPUT_LIMITS.description, { multiline: true });
+    if (!adminReplyCheck.ok) {
+      return res.status(400).json({ error: adminReplyCheck.reason || "متن پاسخ نامعتبر است." });
+    }
+    if (!threadId || (!adminReplyCheck.value && !attachmentUrl)) {
       return res.status(400).json({ error: "threadId and text/attachmentUrl are required" });
     }
 
@@ -5314,7 +5440,7 @@ ${articleItems.join("\n")}
       sellerId: existingThreadMsgs[0]?.sellerId,
       sellerName: existingThreadMsgs[0]?.sellerName,
       routedToAdmin: true,
-      text: (text || "").trim().slice(0, 4000),
+      text: adminReplyCheck.value,
       attachmentUrl: adminAttachmentCheck.url,
       attachmentExpiresAt: adminAttachmentCheck.url ? adminReplyCreatedAt + CHAT_ATTACHMENT_TTL_MS : undefined,
       type: "chat",
@@ -5383,8 +5509,10 @@ ${articleItems.join("\n")}
     if (scope !== "sellers" && scope !== "customers" && scope !== "all") {
       return res.status(400).json({ error: "scope must be one of 'sellers', 'customers', or 'all'" });
     }
-    if (!text || typeof text !== "string" || !text.trim()) {
-      return res.status(400).json({ error: "Broadcast message text is required" });
+    const broadcastTextCheck = sanitizePlainText(text ?? "", INPUT_LIMITS.description, { multiline: true });
+    const broadcastTitleCheck = sanitizePlainText(title ?? "", INPUT_LIMITS.title);
+    if (!broadcastTextCheck.ok || !broadcastTextCheck.value || !broadcastTitleCheck.ok) {
+      return res.status(400).json({ error: broadcastTextCheck.reason || broadcastTitleCheck.reason || "متن پیام همگانی معتبر نیست." });
     }
 
     const scopeLabel =
@@ -5404,8 +5532,8 @@ ${articleItems.join("\n")}
       targetRole: scope === "sellers" ? "seller" : "admin",
       routedToAdmin: true,
       broadcastScope: scope,
-      broadcastTitle: typeof title === "string" && title.trim() ? title.trim() : undefined,
-      text: text.trim().slice(0, 4000),
+      broadcastTitle: broadcastTitleCheck.value || undefined,
+      text: broadcastTextCheck.value,
       type: "chat",
       createdAt: Date.now(),
       readByAdmin: true,
@@ -5931,6 +6059,7 @@ Return strictly JSON matching this structure:
     "store_collections",
     "products",
     "hero_slides",
+    "site_settings",
     "chat_settings",
     "magazine_articles",
     "virtual_exhibitions",
@@ -6217,6 +6346,14 @@ Return strictly JSON matching this structure:
           ALTER TABLE IF EXISTS public.categories ADD COLUMN IF NOT EXISTS unit_label_en text;
           ALTER TABLE IF EXISTS public.categories ADD COLUMN IF NOT EXISTS max_order_qty integer;
           ALTER TABLE IF EXISTS public.categories ADD COLUMN IF NOT EXISTS has_size_variants boolean NOT NULL DEFAULT false;
+          ALTER TABLE IF EXISTS public.categories ADD COLUMN IF NOT EXISTS slug_aliases jsonb NOT NULL DEFAULT '[]'::jsonb;
+          ALTER TABLE IF EXISTS public.hero_slides ADD COLUMN IF NOT EXISTS action_enabled boolean NOT NULL DEFAULT true;
+          CREATE TABLE IF NOT EXISTS public.site_settings (
+            id text PRIMARY KEY,
+            settings_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+            updated_by text,
+            updated_at bigint NOT NULL DEFAULT (extract(epoch from now()) * 1000)::bigint
+          );
           ALTER TABLE IF EXISTS public.order_items ADD COLUMN IF NOT EXISTS variant_id text;
           ALTER TABLE IF EXISTS public.order_items ADD COLUMN IF NOT EXISTS variant_label text;
           ALTER TABLE IF EXISTS public.store_collections ADD COLUMN IF NOT EXISTS discount_percent integer;
@@ -6308,6 +6445,14 @@ Return strictly JSON matching this structure:
               ALTER TABLE public.product_reviews ALTER COLUMN moderation_status SET DEFAULT 'pending';
             END IF;
           END $$;
+          ALTER TABLE IF EXISTS public.product_reviews
+            ADD COLUMN IF NOT EXISTS photos jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS is_verified_buyer boolean NOT NULL DEFAULT false;
+          CREATE INDEX IF NOT EXISTS idx_product_reviews_product_approved_rating
+            ON public.product_reviews (product_id, rating, created_at DESC)
+            WHERE COALESCE(moderation_status, 'approved') = 'approved';
+          CREATE INDEX IF NOT EXISTS idx_order_items_product_id
+            ON public.order_items (product_id, order_id);
           CREATE INDEX IF NOT EXISTS idx_products_approved_created_at
             ON public.products (created_at DESC)
             WHERE approved = true;
@@ -6480,7 +6625,7 @@ Return strictly JSON matching this structure:
           if (!resolvedFile.startsWith(uploadsRoot + path.sep)) return;
           if (localAuthEnabled && localPool) {
             const used = await localPool.query(
-              "SELECT 1 FROM public.products WHERE image_url = $1 UNION ALL SELECT 1 FROM public.hero_slides WHERE image_url = $1 UNION ALL SELECT 1 FROM public.categories WHERE cover_image = $1 UNION ALL SELECT 1 FROM public.users WHERE company_logo = $1 UNION ALL SELECT 1 FROM public.magazine_articles WHERE cover_image = $1 OR article_data->>'coverImage' = $1 UNION ALL SELECT 1 FROM public.chat_messages WHERE attachment_url = $1 LIMIT 1",
+              "SELECT 1 FROM public.products WHERE image_url = $1 UNION ALL SELECT 1 FROM public.hero_slides WHERE image_url = $1 UNION ALL SELECT 1 FROM public.categories WHERE cover_image = $1 UNION ALL SELECT 1 FROM public.users WHERE company_logo = $1 UNION ALL SELECT 1 FROM public.magazine_articles WHERE cover_image = $1 OR article_data->>'coverImage' = $1 UNION ALL SELECT 1 FROM public.site_settings WHERE settings_data->>'logoUrl' = $1 UNION ALL SELECT 1 FROM public.chat_messages WHERE attachment_url = $1 LIMIT 1",
               [url]
             );
             if (used.rowCount && used.rowCount > 0) return;

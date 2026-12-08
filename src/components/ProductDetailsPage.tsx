@@ -1,29 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
   ArrowRight,
-  Box,
-  Camera,
   Check,
-  Copy,
   Heart,
   ImageOff,
-  Layers,
-  LayoutGrid,
   MessageSquare,
-  QrCode,
   Share2,
   ShoppingBag,
-  Smartphone,
-  Sparkles,
   Store,
-  ChevronLeft,
-  ChevronRight,
-  Send,
   Minus,
   Plus,
-  X,
+  ZoomIn,
 } from 'lucide-react';
 import { Language } from '../types';
 import { useAuthModal, useAuthSession, useCatalog } from '../contexts/AuthContext';
@@ -36,7 +24,6 @@ import { useContactMessages } from '../contexts/ContactMessagesContext';
 import ProductReviewsModal from './ProductReviewsModal';
 import ProductQASection from './ProductQASection';
 import TopHeaderTools from './TopHeaderTools';
-import AndroidAREngine from './arcamera/AndroidAREngine';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import ResponsiveImage from './common/ResponsiveImage';
 import {
@@ -46,6 +33,20 @@ import {
   resolveProductOrderingRules,
 } from '../utils/productCategories';
 import { setMobileDockAction, setStickyCartDockAction } from '../utils/mobileBottomDock';
+import { buildSmartRelatedProducts } from '../utils/recommendations';
+import { recordRecentlyViewedProduct, useRecentlyViewedProducts } from '../utils/recentlyViewed';
+import ProductArToolbar from './product/ProductArToolbar';
+import RelatedProductsSection from './product/RelatedProductsSection';
+import ProductShareAndQrModals from './product/ProductShareAndQrModals';
+import { ProductImageZoomModal } from './product/ProductImageZoomModal';
+import { ProductReviewsSection } from './product/ProductReviewsSection';
+import {
+  getEffectiveStockStatus,
+  getRenewalRemainingDays,
+  isProductPubliclyVisible,
+  isRenewableExpired,
+} from '../utils/productVisibility';
+import { resolveEffectiveDiscount } from '../utils/discount';
 
 function isMobileARCapable(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
@@ -56,13 +57,6 @@ function isMobileARCapable(): boolean {
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   return isAndroidOrIOS || isIPadOS || (isCoarsePointer && navigator.maxTouchPoints > 0);
 }
-import {
-  getEffectiveStockStatus,
-  getRenewalRemainingDays,
-  isProductPubliclyVisible,
-  isRenewableExpired,
-} from '../utils/productVisibility';
-import { resolveEffectiveDiscount } from '../utils/discount';
 
 interface Props {
   isOpen: boolean;
@@ -103,6 +97,7 @@ export default function ProductDetailsPage({
     suspendedSellerIdsSet,
     categories,
     storeCollections,
+    siteSettings,
   } = useCatalog();
   const { getProductRating, loadProductReviews } = useReviews();
   const { lines, add, setQuantity, remove } = useCart();
@@ -112,6 +107,7 @@ export default function ProductDetailsPage({
   const [choice, setChoice] = useState<'decor' | 'compare' | null>(null);
   const [showReviews, setShowReviews] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showImageZoom, setShowImageZoom] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageSlide, setImageSlide] = useState(0);
   const [inquirySent, setInquirySent] = useState(false);
@@ -224,6 +220,7 @@ export default function ProductDetailsPage({
     setShowARSettings(false);
     if (isOpen && product?.id) {
       loadProductReviews(product.id);
+      recordRecentlyViewedProduct(product.id);
     }
   }, [product?.id, isOpen, categories, loadProductReviews]);
 
@@ -384,19 +381,20 @@ export default function ProductDetailsPage({
   ]);
 
   const effectiveCatSlug = product ? getEffectiveProductCategorySlug(product, categories) : '';
-  const relatedProducts = useMemo(() => {
-    if (!product) return [];
-    const curId = product.id;
-    const curSellerId = product.sellerId;
-    return (allProducts || [])
-      .filter(
-        p =>
-          p.id !== curId &&
-          isProductPubliclyVisible(p, suspendedSellerIdsSet) &&
-          (getEffectiveProductCategorySlug(p, categories) === effectiveCatSlug || p.sellerId === curSellerId)
-      )
-      .slice(0, 8);
-  }, [allProducts, product?.id, product?.sellerId, effectiveCatSlug, categories, suspendedSellerIdsSet]);
+  const visibleCatalogProducts = useMemo(
+    () => (allProducts || []).filter((p) => isProductPubliclyVisible(p, suspendedSellerIdsSet)),
+    [allProducts, suspendedSellerIdsSet]
+  );
+
+  const smartRelatedProducts = useMemo(
+    () => buildSmartRelatedProducts(product, visibleCatalogProducts, categories, storeCollections, 4),
+    [product, visibleCatalogProducts, categories, storeCollections]
+  );
+
+  const { recentProducts } = useRecentlyViewedProducts(visibleCatalogProducts, {
+    excludeProductId: product?.id || null,
+    limit: 4,
+  });
 
   if (!isOpen || !product) return null;
 
@@ -555,12 +553,16 @@ export default function ProductDetailsPage({
     }
   };
 
+  const brandDisplayName =
+    (isFa ? siteSettings.brandNameFa : siteSettings.brandNameEn || siteSettings.brandNameFa) ||
+    'dotVisionX';
+
   const handleShareNative = async () => {
     if (navigator.share) {
       try {
         await navigator.share({
           title,
-          text: isFa ? `مشاهده و پرو آنلاین ${title} در پاساژ دکوراسیون dotVisionX:` : `Check out ${title} on dotVisionX Decor:`,
+          text: isFa ? `مشاهده و پرو آنلاین ${title} در ${brandDisplayName}:` : `Check out ${title} on ${brandDisplayName}:`,
           url: shareUrl,
         });
         return;
@@ -732,7 +734,7 @@ export default function ProductDetailsPage({
               </button>
             )}
             <span className="text-xs font-bold text-[#78877e] hidden lg:inline whitespace-nowrap">
-              {isFa ? 'دات‌کالا' : 'Dotkala'}
+              {brandDisplayName}
             </span>
           </div>
         </div>
@@ -753,21 +755,42 @@ export default function ProductDetailsPage({
                 }
                 touchStartX.current = null;
               }}
-              className="flex aspect-square items-center justify-center overflow-hidden rounded-[26px] bg-[#e9eee7] shadow-xs"
+              onClick={() => {
+                if (image && !imageFailed) setShowImageZoom(true);
+              }}
+              className={`group relative flex aspect-square items-center justify-center overflow-hidden rounded-[26px] bg-[#e9eee7] shadow-xs ${
+                image && !imageFailed ? 'cursor-zoom-in' : ''
+              }`}
             >
               {image && !imageFailed ? (
-                <ResponsiveImage
-                  src={image}
-                  alt={title}
-                  priority
-                  proxyFallback
-                  widths={[640, 800, 1200, 1600]}
-                  defaultWidth={1200}
-                  sizes="(max-width: 768px) 100vw, 50vw"
-                  referrerPolicy="no-referrer"
-                  className={`h-full w-full ${imageSlide === 0 ? 'object-cover' : 'object-contain'}`}
-                  onAllFailed={() => setImageFailed(true)}
-                />
+                <>
+                  <ResponsiveImage
+                    src={image}
+                    alt={title}
+                    priority
+                    proxyFallback
+                    widths={[640, 800, 1200, 1600]}
+                    defaultWidth={1200}
+                    sizes="(max-width: 768px) 100vw, 50vw"
+                    referrerPolicy="no-referrer"
+                    className={`h-full w-full transition-transform duration-300 group-hover:scale-[1.02] ${
+                      imageSlide === 0 ? 'object-cover' : 'object-contain'
+                    }`}
+                    onAllFailed={() => setImageFailed(true)}
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setShowImageZoom(true);
+                    }}
+                    aria-label={isFa ? 'بزرگ‌نمایی تصویر محصول' : 'Zoom product image'}
+                    className="absolute bottom-3 end-3 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/40 bg-black/60 backdrop-blur-sm px-3.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-black/80 transition cursor-pointer"
+                  >
+                    <ZoomIn size={14} />
+                    <span>{isFa ? 'بزرگ‌نمایی' : 'Zoom'}</span>
+                  </button>
+                </>
               ) : (
                 <ImageOff size={36} className="text-[#9aae9e]" />
               )}
@@ -797,156 +820,29 @@ export default function ProductDetailsPage({
               </button>
             </div>
 
-            {/* ============================================================== */}
-            {/* HIGHLIGHTED LIVE ROOM VIEW & STUDIO TOOLBAR (UNDER IMAGE)      */}
-            {/* ============================================================== */}
-            <div className="mt-5 rounded-[24px] border-2 border-[#304b3d]/30 bg-gradient-to-b from-white via-[#f7faf6] to-[#ebf2e9] p-4 sm:p-5 shadow-md">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-black text-[#243b2f] flex items-center gap-1.5">
-                  <Sparkles size={16} className="text-[#a18b67]" />
-                  <span>{isFa ? 'نمایش زنده در محیط واقعی منزل' : 'Live Room View & 3D Studio'}</span>
-                </span>
-                <span className="rounded-lg bg-[#304b3d] px-2.5 py-0.5 text-[10px] font-black text-white">
-                  {isFa ? 'پرو هوشمند' : 'Live View'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {/* 1. Live Room View (Primary Highlight) */}
-                <button
-                  type="button"
-                  onClick={handleARTrigger}
-                  disabled={isGeneratingAR}
-                  className="flex min-h-13 shrink-0 items-center gap-2.5 rounded-xl border-2 border-[#304b3d] bg-gradient-to-r from-[#243b2f] via-[#304b3d] to-[#3f5f4d] px-3.5 py-2.5 text-start text-xs font-black text-white shadow-sm hover:brightness-105 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
-                >
-                  {isGeneratingAR ? (
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
-                  ) : (
-                    <Camera size={20} className="text-amber-200 shrink-0" />
-                  )}
-                  <div>
-                    <span className="block">
-                      {isGeneratingAR
-                        ? (isFa ? 'در حال آماده‌سازی نمایش...' : 'Preparing view...')
-                        : (isFa ? 'نمایش در محیط شما' : 'View in Your Space')}
-                    </span>
-                    <span className="block text-[10px] font-medium text-emerald-100">
-                      {isFa ? 'مشاهده زنده محصول با دوربین گوشی' : 'Instant camera preview'}
-                    </span>
-                  </div>
-                </button>
-
-                {/* 2. Compare Atelier */}
-                <button
-                  type="button"
-                  onClick={() => setChoice('compare')}
-                  className="flex min-h-13 shrink-0 items-center gap-2.5 rounded-xl border border-[#b9cbbd] bg-white px-3.5 py-2.5 text-start text-xs font-bold text-[#25332d] shadow-2xs hover:border-[#304b3d] hover:bg-[#f4f8f3] transition cursor-pointer"
-                >
-                  <Layers size={19} className="text-[#304b3d] shrink-0" />
-                  <div>
-                    <span className="block">{isFa ? 'آتلیه و مقایسه طرح‌ها' : 'Compare Atelier'}</span>
-                    <span className="block text-[10px] font-normal text-[#6d7f74]">
-                      {isFa ? 'بررسی هم‌زمان چند محصول' : 'Compare with others'}
-                    </span>
-                  </div>
-                </button>
-
-                {/* 3. Room Decor Fitting (for Rugs) */}
-                {isRug && (
-                  <button
-                    type="button"
-                    onClick={() => setChoice('decor')}
-                    className="flex min-h-13 shrink-0 items-center gap-2.5 rounded-xl border border-[#b9cbbd] bg-white px-3.5 py-2.5 text-start text-xs font-bold text-[#25332d] shadow-2xs hover:border-[#304b3d] hover:bg-[#f4f8f3] transition cursor-pointer"
-                  >
-                    <LayoutGrid size={19} className="text-[#8a6f42] shrink-0" />
-                    <div>
-                      <span className="block">{isFa ? 'پرو در دکور آماده' : 'Room Scene Fitting'}</span>
-                      <span className="block text-[10px] font-normal text-[#6d7f74]">
-                        {isFa ? 'زیر پایه مبل و سالن' : 'In furnished scene'}
-                      </span>
-                    </div>
-                  </button>
-                )}
-
-                {/* 4. Layout Mode Settings (renamed from 3D Simulator) */}
-                <button
-                  type="button"
-                  onClick={() => setShowARSettings(open => !open)}
-                  aria-expanded={showARSettings}
-                  className={`flex min-h-13 shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-start text-xs font-bold shadow-2xs transition cursor-pointer ${
-                    showARSettings
-                      ? 'border-[#304b3d] bg-[#edf5ef] text-[#243b2f]'
-                      : 'border-[#b9cbbd] bg-white text-[#25332d] hover:border-[#304b3d] hover:bg-[#f4f8f3]'
-                  }`}
-                >
-                  <Box size={19} className="text-[#304b3d] shrink-0" />
-                  <div>
-                    <span className="block">{isFa ? 'تغییر حالت چیدمان و اندازه' : 'Layout Mode & Surface Size'}</span>
-                    <span className="block text-[10px] font-normal text-[#6d7f74]">
-                      {isFa ? 'تنظیم جهت نمایش، چیدمان و متراژ' : 'Configure placement, layout & size'}
-                    </span>
-                  </div>
-                </button>
-              </div>
-              {showARSettings && <div className="mt-4 space-y-4 rounded-xl border border-[#dce4db] bg-[#f7f9f6] p-4">
-                <div>
-                  <p className="mb-2 text-xs font-bold">{isFa ? 'جهت نمایش در فضای شما' : 'Placement in your space'}</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['floor', 'wall'] as const).map(mode => <button type="button" key={mode} aria-pressed={placementMode === mode} onClick={() => setPlacementMode(mode)} className={`min-h-11 rounded-xl border px-3 text-xs font-bold ${placementMode === mode ? 'border-[#304b3d] bg-[#304b3d] text-white' : 'border-[#dce4db] bg-white'}`}>{mode === 'floor' ? (isFa ? 'افقی (زمین)' : 'Horizontal (floor)') : (isFa ? 'عمودی (دیوار)' : 'Vertical (wall)')}</button>)}
-                  </div>
-                </div>
-                {isRepeatable && <>
-                  <label className="block text-xs font-bold">{isFa ? 'نوع چیدمان' : 'Layout pattern'}
-                    <select value={pattern} onChange={e => setPattern(e.target.value as typeof pattern)} className="mt-2 min-h-11 w-full rounded-xl border border-[#dce4db] bg-white px-3">
-                      <option value="grid">{isFa ? 'ساده' : 'Grid'}</option><option value="staggered">{isFa ? 'آجری' : 'Staggered'}</option><option value="herringbone">{isFa ? 'جناغی' : 'Herringbone'}</option><option value="basketweave">{isFa ? 'حصیری' : 'Basketweave'}</option><option value="random">{isFa ? 'تصادفی' : 'Random'}</option>
-                    </select>
-                  </label>
-                  <label className="block text-xs font-bold">{isFa ? 'اندازه سطح ساخته‌شده' : 'Generated surface size'}
-                    <select value={surfacePreset} onChange={e => setSurfacePreset(e.target.value as '2.5' | '5' | '8' | 'custom')} className="mt-2 min-h-11 w-full rounded-xl border border-[#dce4db] bg-white px-3">
-                      {[2.5, 5, 8].map(size => <option key={size} value={String(size)}>{size} × {size} {isFa ? 'متر' : 'm'}</option>)}
-                      <option value="custom">{isFa ? 'اندازه دستی (دلخواه)' : 'Manual custom size'}</option>
-                    </select>
-                  </label>
-                  {surfacePreset === 'custom' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="text-xs font-bold">
-                        {isFa ? 'عرض سطح (متر)' : 'Surface width (m)'}
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0.5"
-                          max="25"
-                          value={manualWidthM}
-                          onChange={e => setManualWidthM(e.target.value)}
-                          className="mt-1.5 min-h-11 w-full rounded-xl border border-[#dce4db] bg-white px-3 tabular-nums"
-                        />
-                      </label>
-                      <label className="text-xs font-bold">
-                        {isFa ? 'طول / ارتفاع سطح (متر)' : 'Surface length (m)'}
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0.5"
-                          max="25"
-                          value={manualHeightM}
-                          onChange={e => setManualHeightM(e.target.value)}
-                          className="mt-1.5 min-h-11 w-full rounded-xl border border-[#dce4db] bg-white px-3 tabular-nums"
-                        />
-                      </label>
-                    </div>
-                  )}
-                  <div className="rounded-xl border border-[#dce4db] bg-white px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
-                    <span className="font-bold text-[#617368]">
-                      {isFa ? 'اندازه استاندارد تایل / رول ثبت‌شده:' : 'Registered Tile / Roll Size:'}
-                    </span>
-                    <span className="font-black text-[#243b2f] tabular-nums">
-                      {tileWidthCm.toLocaleString(isFa ? 'fa-IR' : 'en-US')} × {tileHeightCm.toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'سانتی‌متر' : 'cm'}
-                    </span>
-                  </div>
-                </>}
-                <p className="text-xs text-[#526e5c]">{isFa ? 'این تنظیمات هنگام انتخاب «نمایش در محیط شما» اعمال می‌شوند.' : 'These settings apply when you start View in Your Space.'}</p>
-              </div>}
-            </div>
+            <ProductArToolbar
+              isFa={isFa}
+              isRug={isRug}
+              isRepeatable={isRepeatable}
+              isGeneratingAR={isGeneratingAR}
+              showARSettings={showARSettings}
+              onToggleARSettings={() => setShowARSettings((open) => !open)}
+              onTriggerLiveAR={handleARTrigger}
+              onChooseCompare={() => setChoice('compare')}
+              onChooseDecor={() => setChoice('decor')}
+              placementMode={placementMode}
+              onChangePlacementMode={setPlacementMode}
+              pattern={pattern}
+              onChangePattern={setPattern}
+              surfacePreset={surfacePreset}
+              onChangeSurfacePreset={setSurfacePreset}
+              manualWidthM={manualWidthM}
+              onChangeManualWidthM={setManualWidthM}
+              manualHeightM={manualHeightM}
+              onChangeManualHeightM={setManualHeightM}
+              tileWidthCm={tileWidthCm}
+              tileHeightCm={tileHeightCm}
+            />
           </div>
 
           {/* Right Column (Product Info, Price & Actions) */}
@@ -1347,139 +1243,27 @@ export default function ProductDetailsPage({
           </div>
         </div>
 
-        {/* Related & Recommended Products Section */}
-        {relatedProducts.length > 0 && (
-          <section className="mt-12 border-t border-[#e3e9e1] pt-8">
-            <div className="flex items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="text-xl font-black text-[#1e2a24]">
-                  {isFa ? 'محصولات مشابه و پیشنهادی' : 'Related & Recommended'}
-                </h2>
-                <p className="mt-1 text-xs text-[#78877e]">
-                  {isFa
-                    ? 'طرح‌های هماهنگ از همین دسته‌بندی و غرفه برای مقایسه و انتخاب'
-                    : 'Matching items from this category and boutique for comparison'}
-                </p>
-              </div>
-              <span className="text-xs font-bold text-[#304b3d] bg-[#edf2ea] px-3 py-1 rounded-full">
-                {relatedProducts.length} {isFa ? 'طرح مشابه' : 'items'}
-              </span>
-            </div>
+        {/* Related Cross-Sell Pairings & Recently Viewed Products */}
+        <RelatedProductsSection
+          isFa={isFa}
+          smartRelated={smartRelatedProducts}
+          recentProducts={recentProducts}
+          categories={categories}
+          storeCollections={storeCollections}
+          onSelectItem={(selected) => {
+            setActiveProduct(selected);
+            onSelectProduct?.(selected);
+            pageContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
 
-            <div className="-mx-2 flex gap-3.5 overflow-x-auto px-2 pb-2 scrollbar-none">
-              {relatedProducts.map(relItem => {
-                const relTitle = isFa ? (relItem.titleFa || relItem.nameFa || relItem.title) : (relItem.titleEn || relItem.nameEn || relItem.title);
-                const relImg = relItem.customTextureUrl || relItem.imageUrl;
-                const relRules = resolveProductOrderingRules(relItem, categories);
-                const relHasPrice = relItem.price != null && Number.isFinite(Number(relItem.price)) && Number(relItem.price) > 0;
-                const relDisc = resolveEffectiveDiscount(relItem, storeCollections);
-
-                return (
-                  <button
-                    key={relItem.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveProduct(relItem);
-                      onSelectProduct?.(relItem);
-                      pageContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="relative flex w-44 sm:w-52 shrink-0 flex-col overflow-hidden rounded-2xl border border-[#e4ebe2] bg-white text-start transition-all duration-200 hover:-translate-y-1 hover:border-[#859c8e] hover:shadow-md group"
-                  >
-                    {!relRules.priceInquiryOnly && relDisc.hasDiscount && (
-                      <span className="absolute start-2 top-2 z-10 rounded-lg bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white shadow-sm tabular-nums">
-                        {isFa ? `${relDisc.discountPercent.toLocaleString('fa-IR')}٪` : `-${relDisc.discountPercent}%`}
-                      </span>
-                    )}
-                    <div className="aspect-square w-full overflow-hidden bg-[#eef3ec]">
-                      {relImg ? (
-                        <ResponsiveImage
-                          src={relImg}
-                          alt={relTitle}
-                          widths={[160, 320, 480]}
-                          defaultWidth={320}
-                          sizes="210px"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[#9aae9e]">
-                          <ImageOff size={24} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-1 flex-col p-3">
-                      <span className="line-clamp-1 text-xs font-black text-[#1e2a24] group-hover:text-[#304b3d]">
-                        {relTitle}
-                      </span>
-                      <span className="mt-1 line-clamp-1 text-[11px] text-[#78877e]">
-                        {relItem.sellerName || (isFa ? 'فروشگاه همکار' : 'Partner')}
-                      </span>
-                      <div className="mt-2.5 pt-2 border-t border-[#f0f4ee] flex items-center justify-between">
-                        {!relRules.priceInquiryOnly && relHasPrice ? (
-                          relDisc.hasDiscount && relDisc.originalPrice != null && relDisc.finalPrice != null ? (
-                            <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                              <span className="text-[10px] text-[#8a998e] line-through">
-                                {relDisc.originalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')}
-                              </span>
-                              <span className="text-xs font-black text-rose-700">
-                                {relDisc.finalPrice.toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'T'}
-                              </span>
-                            </span>
-                          ) : (
-                            <span className="text-xs font-bold text-[#304b3d] tabular-nums">
-                              {Number(relItem.price).toLocaleString(isFa ? 'fa-IR' : 'en-US')} {isFa ? 'تومان' : 'T'}
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
-                            {isFa ? 'استعلام قیمت' : 'Inquiry'}
-                          </span>
-                        )}
-                        <span className="text-[10px] text-[#52705e] font-bold group-hover:underline">
-                          {isFa ? 'مشاهده' : 'View'}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* Reviews Section */}
-        <section className="mt-12 border-t border-[#e3e9e1] pt-8">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-black text-[#1e2a24]">{isFa ? 'نظر کاربران' : 'Reviews'}</h2>
-              <p className="mt-1 text-xs text-[#78877e] tabular-nums">
-                {rating.reviewCount
-                  ? `${rating.avgRating.toFixed(1)} / 5 · ${rating.reviewCount} ${isFa ? 'نظر' : 'reviews'}`
-                  : isFa
-                  ? 'هنوز نظری ثبت نشده است.'
-                  : 'No reviews yet.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowReviews(true)}
-              className="min-h-11 rounded-full border border-[#dce4db] bg-white px-5 text-xs font-bold hover:bg-[#edf2ea] transition"
-            >
-              {isFa ? 'ثبت و مشاهده نظرات' : 'Read and write reviews'}
-            </button>
-          </div>
-
-          <div className="mt-5 grid gap-3 md:grid-cols-2">
-            {rating.reviews.slice(0, 4).map(review => (
-              <article key={review.id} className="rounded-2xl border border-[#e3e9e1] bg-white p-4">
-                <div className="flex justify-between gap-3 text-xs font-bold">
-                  <span>{review.userName}</span>
-                  <span className="tabular-nums">{review.rating} / 5</span>
-                </div>
-                <p className="mt-2.5 whitespace-pre-line text-sm leading-7 text-[#66786d]">{review.comment}</p>
-              </article>
-            ))}
-          </div>
-        </section>
+        {/* Rich Customer Reviews Section (Rating Chart, Filters, Verified Buyer & Photos) */}
+        <ProductReviewsSection
+          reviews={rating.reviews}
+          language={language}
+          productTitle={title}
+          onOpenReviewModal={() => setShowReviews(true)}
+        />
 
         {/* Public Buyer Q&A Section */}
         <ProductQASection
@@ -1493,49 +1277,14 @@ export default function ProductDetailsPage({
         )}
       </main>
 
-      {/* Choice Modal (Choose more or just this) */}
-      {choice && (
-        <div
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 p-4 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="choice-title"
-        >
-          <div className="w-full max-w-md rounded-[24px] bg-white p-6 shadow-xl">
-            <h2 id="choice-title" className="text-lg font-black text-[#1e2a24]">
-              {isFa ? 'محصولات دیگری هم اضافه می‌کنید؟' : 'Add more products?'}
-            </h2>
-            <p className="mt-3 text-sm leading-7 text-[#73877a]">
-              {isFa
-                ? 'این محصول در انتخاب شما می‌ماند؛ می‌توانید تا چهار محصول دیگر از همین دسته اضافه کنید.'
-                : 'This product stays selected. You can add up to four more from the same category.'}
-            </p>
-            <div className="mt-6 grid gap-2">
-              <button
-                type="button"
-                onClick={() => launchChoice(true)}
-                className="min-h-12 rounded-xl bg-[#304b3d] px-4 text-sm font-bold text-white hover:bg-[#253b30] transition"
-              >
-                {isFa ? 'بله، انتخاب محصولات دیگر' : 'Yes, choose more'}
-              </button>
-              <button
-                type="button"
-                onClick={() => launchChoice(false)}
-                className="min-h-12 rounded-xl border border-[#dce4db] px-4 text-sm font-bold hover:bg-[#edf2ea] transition"
-              >
-                {isFa ? 'نه، فقط همین محصول' : 'No, just this product'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setChoice(null)}
-                className="min-h-11 text-xs text-[#78877e] hover:underline"
-              >
-                {isFa ? 'انصراف' : 'Cancel'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Product Image Zoom Lightbox */}
+      <ProductImageZoomModal
+        isOpen={showImageZoom}
+        onClose={() => setShowImageZoom(false)}
+        images={image ? [image] : []}
+        title={title}
+        isFa={isFa}
+      />
 
       {/* Reviews Modal */}
       {showReviews && (
@@ -1550,214 +1299,40 @@ export default function ProductDetailsPage({
         />
       )}
 
-      {/* Share Modal Dialog */}
-      {showShareModal && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-sm rounded-[24px] bg-white p-5 shadow-2xl text-start">
-            <div className="flex items-center justify-between border-b border-[#edf2ea] pb-3">
-              <h3 className="text-sm font-black text-[#1e2a24] flex items-center gap-2">
-                <Share2 size={16} className="text-[#304b3d]" />
-                <span>{isFa ? 'اشتراک‌گذاری محصول' : 'Share Product'}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowShareModal(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="mt-3 text-xs leading-5 text-[#6c7d72]">
-              {isFa
-                ? 'لینک پرو و مشخصات این کالا را با دوستان، طراح دکوراسیون یا شبکه‌های اجتماعی به اشتراک بگذارید:'
-                : 'Share this product AR simulation and specs with friends or clients:'}
-            </p>
-
-            <div className="mt-4 space-y-2">
-              {/* Copy link */}
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                className="flex w-full items-center justify-between rounded-xl border border-[#dfe7dc] bg-[#f8faf7] p-3 text-xs font-bold text-[#2d4235] hover:bg-[#ebf2e9] transition"
-              >
-                <span className="flex items-center gap-2">
-                  <Copy size={16} className="text-[#304b3d]" />
-                  <span>{isFa ? 'کپی لینک مستقیم محصول' : 'Copy Direct Link'}</span>
-                </span>
-                <span className="text-[11px] text-[#708477]">{isFa ? 'کلیک کنید' : 'Click'}</span>
-              </button>
-
-              {/* WhatsApp */}
-              <a
-                href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
-                  `${title}\n${isFa ? 'پرو و مشخصات کامل در dotVisionX:' : 'View on dotVisionX Decor:'}\n${shareUrl}`
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex w-full items-center justify-between rounded-xl border border-[#cbe4d1] bg-[#f0faf2] p-3 text-xs font-bold text-[#1f663b] hover:bg-[#e2f5e7] transition"
-              >
-                <span className="flex items-center gap-2">
-                  <Send size={16} className={`text-emerald-600 ${isFa ? '-scale-x-100' : ''}`} />
-                  <span>{isFa ? 'ارسال در واتس‌اپ' : 'Share via WhatsApp'}</span>
-                </span>
-                <span className="text-[11px] text-emerald-600">WhatsApp</span>
-              </a>
-
-              {/* Telegram */}
-              <a
-                href={`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(
-                  `${title} - ${isFa ? 'پرو آنلاین با AR در پاساژ dotVisionX' : 'dotVisionX Decor Online AR Visualizer'}`
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex w-full items-center justify-between rounded-xl border border-[#cbe1f0] bg-[#f0f7fc] p-3 text-xs font-bold text-[#1f4e73] hover:bg-[#e1f0fa] transition"
-              >
-                <span className="flex items-center gap-2">
-                  <Send size={16} className={`text-sky-600 ${isFa ? '-scale-x-100' : ''}`} />
-                  <span>{isFa ? 'ارسال در تلگرام' : 'Share via Telegram'}</span>
-                </span>
-                <span className="text-[11px] text-sky-600">Telegram</span>
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Desktop QR Code Modal for Scanning on Smartphone AR */}
-      {showDesktopQRModal && (
-        <div
-          className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setShowDesktopQRModal(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-sm rounded-[28px] border border-[#dce4db] bg-white p-6 text-[#25332d] shadow-2xl space-y-4"
-          >
-            <button
-              type="button"
-              onClick={() => setShowDesktopQRModal(false)}
-              aria-label={isFa ? 'بستن' : 'Close'}
-              className="absolute top-4 left-4 flex h-9 w-9 items-center justify-center rounded-full bg-[#f4f7f4] text-[#4c5e56] hover:bg-[#e5ede5] transition cursor-pointer"
-            >
-              <X size={18} />
-            </button>
-
-            <div className="text-center space-y-1.5 pt-1">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#edf3ed] border border-[#dce4db] text-[#304b3d]">
-                <QrCode size={24} />
-              </div>
-              <h3 className="text-base font-black text-[#1e2a24]">
-                {isFa ? 'اسکن کد برای نمایش زنده در محیط' : 'Scan QR to View in Your Room'}
-              </h3>
-              <p className="text-xs leading-6 text-[#64756d]">
-                {isFa
-                  ? 'برای دیدن محصول در فضای واقعی، دوربین گوشی خود را روی کد زیر بگیرید تا صفحه با قابلیت نمایش زنده روی موبایل باز شود:'
-                  : 'Scan this QR code with your smartphone camera to preview this product live in your real room:'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 rounded-2xl border border-[#e3e9e1] bg-[#f7faf6] p-2.5">
-              {image && (
-                <img
-                  src={image}
-                  alt={title}
-                  className="h-11 w-11 shrink-0 rounded-xl object-cover border border-[#dce4db]"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-black text-[#1e2a24]">{title}</p>
-                <p className="truncate text-[10px] font-medium text-[#64756d]" dir="ltr">
-                  {shareUrl}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#dce4db] bg-white p-4 shadow-inner">
-              <QRCodeSVG
-                value={shareUrl || (typeof window !== 'undefined' ? window.location.href : '')}
-                size={200}
-                level="M"
-                includeMargin
-              />
-              <span className="mt-1.5 flex items-center gap-1.5 text-[10px] font-bold text-[#52635a]">
-                <Smartphone size={13} className="text-[#304b3d]" />
-                <span>{isFa ? 'اسکن با دوربین گوشی هوشمند' : 'Scan with Smartphone Camera'}</span>
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  navigator.clipboard.writeText(shareUrl);
-                  setCopiedQrLink(true);
-                  setTimeout(() => setCopiedQrLink(false), 2000);
-                } catch {}
-              }}
-              className="flex w-full min-h-11 items-center justify-center gap-2 rounded-xl bg-[#304b3d] px-4 text-xs font-bold text-white shadow-sm hover:bg-[#243b2f] transition active:scale-[0.98] cursor-pointer"
-            >
-              {copiedQrLink ? <Check size={15} /> : <Copy size={15} />}
-              <span>
-                {copiedQrLink
-                  ? isFa
-                    ? 'لینک صفحه کپی شد!'
-                    : 'Link Copied!'
-                  : isFa
-                  ? 'کپی لینک صفحه برای ارسال به گوشی'
-                  : 'Copy Page Link for Mobile'}
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Full-Screen Android / WebXR High-Resolution AR Engine Modal */}
-      {showSingleProductARModal && arGlbUrl && (
-        <div className="fixed inset-0 z-[999] bg-slate-950/95 backdrop-blur-xl flex flex-col p-3 md:p-6">
-          <div className="flex items-center justify-between gap-3 pb-3 mb-2 border-b border-slate-800 text-white shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <Camera className="w-5 h-5 text-amber-300 shrink-0" />
-              <h3 className="text-sm font-black text-white truncate">
-                {title || (isFa ? 'پرو زنده سه‌بعدی و واقعیت افزوده' : 'Live 3D & AR Preview')}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowSingleProductARModal(false);
-                if (arGlbUrl) URL.revokeObjectURL(arGlbUrl);
-                setArGlbUrl(null);
-              }}
-              className="min-h-10 px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 transition cursor-pointer shrink-0"
-            >
-              {isFa ? 'بستن' : 'Close'}
-            </button>
-          </div>
-          <div className="flex-1 min-h-0 w-full rounded-2xl overflow-hidden border border-slate-800 relative bg-slate-900 shadow-2xl">
-            <AndroidAREngine
-              gltfUrl={arGlbUrl}
-              usdzUrl={arUsdzUrl}
-              title={title}
-              dimensions={arDimensions}
-              placementMode={placementMode}
-              category={`${placementMode === 'wall' ? 'wall' : 'floor'}-${isRepeatable ? 'repeatable' : 'non-repeatable'}`}
-              arExposure={1.08}
-              arToneMapping="neutral"
-              arShadowIntensity={1.15}
-              arEnvironmentImage="neutral"
-              isLight={false}
-              isFa={isFa}
-              className="w-full h-full"
-            />
-          </div>
-        </div>
-      )}
+      <ProductShareAndQrModals
+        isFa={isFa}
+        title={title}
+        brandName={brandDisplayName}
+        image={image}
+        shareUrl={shareUrl}
+        choice={choice}
+        onLaunchChoice={launchChoice}
+        onCloseChoice={() => setChoice(null)}
+        showShareModal={showShareModal}
+        onCloseShareModal={() => setShowShareModal(false)}
+        onCopyLink={handleCopyLink}
+        showDesktopQRModal={showDesktopQRModal}
+        onCloseDesktopQRModal={() => setShowDesktopQRModal(false)}
+        copiedQrLink={copiedQrLink}
+        onCopyQrLink={() => {
+          try {
+            navigator.clipboard.writeText(shareUrl);
+            setCopiedQrLink(true);
+            setTimeout(() => setCopiedQrLink(false), 2000);
+          } catch {}
+        }}
+        showSingleProductARModal={showSingleProductARModal}
+        arGlbUrl={arGlbUrl}
+        arUsdzUrl={arUsdzUrl}
+        arDimensions={arDimensions}
+        placementMode={placementMode}
+        isRepeatable={isRepeatable}
+        onCloseARModal={() => {
+          setShowSingleProductARModal(false);
+          if (arGlbUrl) URL.revokeObjectURL(arGlbUrl);
+          setArGlbUrl(null);
+        }}
+      />
     </div>
   );
 }

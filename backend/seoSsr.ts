@@ -304,7 +304,7 @@ async function loadCatalogSnapshot(
     try {
       const [catRes, sellerRes, prodRes] = await Promise.all([
         pool.query(
-          'SELECT slug, name_fa, name_en, description_fa, description_en, cover_image, price_inquiry_only FROM public.categories WHERE is_active = true ORDER BY sort_order, id'
+          'SELECT slug, slug_aliases, name_fa, name_en, description_fa, description_en, cover_image, price_inquiry_only FROM public.categories WHERE is_active = true ORDER BY sort_order, id'
         ),
         pool.query(
           "SELECT uid, display_name, display_name_en, company_description, company_slogan, company_logo, location, role, created_at FROM public.users WHERE role = 'seller' AND NOT is_suspended ORDER BY COALESCE(store_sort_order, 1000) ASC, created_at DESC LIMIT 500"
@@ -330,6 +330,7 @@ async function loadCatalogSnapshot(
       catRes.rows.length > 0
         ? catRes.rows.map((r: any) => ({
             slug: String(r.slug || '').trim(),
+            slugAliases: Array.isArray(r.slug_aliases) ? r.slug_aliases.map((s: unknown) => String(s || '').trim()).filter(Boolean) : [],
             nameFa: String(r.name_fa || ''),
             nameEn: String(r.name_en || ''),
             descriptionFa: r.description_fa ? String(r.description_fa) : null,
@@ -997,17 +998,22 @@ export async function resolveSsrPageForRequest(params: {
   const motherCatMatch = cleanPath.match(/^\/(?:dotkala|decor)\/(?:dotvisionx|npv)\/([^/]+)$/);
   if (motherCatMatch) {
     const catSlug = decodeURIComponent(motherCatMatch[1]);
-    const catDef = snapshot.categories.find((c) => c.slug === catSlug);
+    const catDef = snapshot.categories.find(
+      (c) => c.slug === catSlug || (Array.isArray(c.slugAliases) && c.slugAliases.includes(catSlug))
+    );
     const alias = CATEGORY_ALIASES[catSlug];
     if (!catDef && !alias) {
       return buildNotFound('category');
     }
+    const effectiveCatSlug = catDef ? catDef.slug : catSlug;
     const catName = catDef ? (isFa ? catDef.nameFa : catDef.nameEn) : alias!.titleFa;
     const catDesc =
       (catDef ? (isFa ? catDef.descriptionFa : catDef.descriptionEn) : alias?.descFa) ||
       `مشاهده و تست سه‌بعدی محصولات دسته‌بندی ${catName} در dotVisionX.`;
-    const canonical = `${cleanBase}/dotkala/dotvisionx/${encodeURIComponent(catSlug)}`;
-    const catProducts = snapshot.products.filter((p) => p.categorySlug === catSlug).slice(0, 8);
+    const canonical = `${cleanBase}/dotkala/dotvisionx/${encodeURIComponent(effectiveCatSlug)}`;
+    const catProducts = snapshot.products
+      .filter((p) => p.categorySlug === effectiveCatSlug || p.categorySlug === catSlug)
+      .slice(0, 8);
 
     const meta: SsrPageMeta = {
       statusCode: 200,
@@ -1075,7 +1081,12 @@ export async function resolveSsrPageForRequest(params: {
       return buildNotFound('store');
     }
 
-    if (subCatSeg && !snapshot.categories.some((c) => c.slug === subCatSeg)) {
+    if (
+      subCatSeg &&
+      !snapshot.categories.some(
+        (c) => c.slug === subCatSeg || (Array.isArray(c.slugAliases) && c.slugAliases.includes(subCatSeg))
+      )
+    ) {
       return buildNotFound('category');
     }
 
@@ -1133,7 +1144,9 @@ export async function resolveSsrPageForRequest(params: {
   const singleSegMatch = cleanPath.match(/^\/([^/]+)$/);
   if (singleSegMatch) {
     const seg = decodeURIComponent(singleSegMatch[1]);
-    const catDef = snapshot.categories.find((c) => c.slug === seg);
+    const catDef = snapshot.categories.find(
+      (c) => c.slug === seg || (Array.isArray(c.slugAliases) && c.slugAliases.includes(seg))
+    );
     const alias = CATEGORY_ALIASES[seg];
     if (catDef || alias) {
       const name = catDef ? (isFa ? catDef.nameFa : catDef.nameEn) : alias!.titleFa;

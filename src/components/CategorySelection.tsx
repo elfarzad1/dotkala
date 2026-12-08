@@ -37,6 +37,12 @@ import { isProductPubliclyVisible } from '../utils/productVisibility';
 import TopHeaderTools from './TopHeaderTools';
 import { getScrollHeaderClass, useScrollHeaderVisible } from '../utils/useScrollHeaderVisible';
 import ResponsiveImage from './common/ResponsiveImage';
+import decorRoomBeige from '../assets/images/decor_room_beige.webp';
+import decorRoomCream from '../assets/images/decor_room_cream.webp';
+import decorRoomIvory from '../assets/images/decor_room_ivory.webp';
+import decorRoomTeal from '../assets/images/decor_room_teal.webp';
+import decorRoomBlack from '../assets/images/decor_room_black.webp';
+import decorRoomRed from '../assets/images/decor_room_red.webp';
 
 interface CategorySelectionProps {
   onSelectCategory: (category: Category) => void;
@@ -230,7 +236,7 @@ export default function CategorySelection({
 
     const metaByBaseType = {
       rug: {
-        fallbackImg: 'https://images.unsplash.com/photo-1600121848594-d8644e57abab?auto=format&fit=crop&w=800&q=80',
+        fallbackImg: decorRoomBeige,
         themeColor: '#b45309',
         badgeFa: 'کف‌پوش غیرتکرارپذیر',
         badgeEn: 'Non-Repeating Floor',
@@ -239,7 +245,7 @@ export default function CategorySelection({
         icon: Sparkles,
       },
       'table-rug': {
-        fallbackImg: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=800&q=80',
+        fallbackImg: decorRoomIvory,
         themeColor: '#c2410c',
         badgeFa: 'دیوارکوب غیرتکرارپذیر',
         badgeEn: 'Framed Wall Art',
@@ -248,7 +254,7 @@ export default function CategorySelection({
         icon: ImageIcon,
       },
       'wall-covering': {
-        fallbackImg: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=800&q=80',
+        fallbackImg: decorRoomTeal,
         themeColor: '#6d28d9',
         badgeFa: 'دیوارپوش تکرارپذیر',
         badgeEn: 'Repeating Wallpapers',
@@ -257,7 +263,7 @@ export default function CategorySelection({
         icon: Wallpaper,
       },
       'floor-covering': {
-        fallbackImg: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=800&q=80',
+        fallbackImg: decorRoomCream,
         themeColor: '#047857',
         badgeFa: 'کف‌پوش تکرارپذیر',
         badgeEn: 'Repeating Flooring',
@@ -293,7 +299,7 @@ export default function CategorySelection({
         defaultTitleEn: 'Smart Virtual Exhibition',
         descFa: 'قدم زدن در شو‌روم‌ها و تالارهای مجلل نمایشگاهی آثار برگزیده و نایاب سال',
         descEn: 'Take an architectural walkthrough across our curated virtual museum galleries.',
-        image: getFirstImageForCategory('rug-expo', 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=80'),
+        image: getFirstImageForCategory('rug-expo', decorRoomBlack),
         themeColor: '#be185d',
         badgeFa: 'تالار برگزیدگان dotVisionX',
         badgeEn: 'Curated Hall of Craft',
@@ -306,7 +312,7 @@ export default function CategorySelection({
         defaultTitleEn: 'Final Selection Atelier',
         descFa: 'مقایسه همزمان مدل‌های برگزیده در کنار هم با پالت‌های رنگی و ژورنال دکوراسیون',
         descEn: 'Compare your top-tier design options side-by-side with interactive physical swatches.',
-        image: getFirstImageForCategory('final-selection-test', 'https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=800&q=80'),
+        image: getFirstImageForCategory('final-selection-test', decorRoomRed),
         themeColor: '#1d4ed8',
         badgeFa: 'کارگاه طراحی شخصی',
         badgeEn: 'Bespoke Comparison Suite',
@@ -319,7 +325,7 @@ export default function CategorySelection({
         defaultTitleEn: 'See Rug in Premade Decor',
         descFa: 'تست زنده ۵ فرش منتخب روی چیدمان آماده با قابلیت تغییر پارچه مبل و پرسپکتیو floor mapping',
         descEn: 'Test 5 selected rugs live in premade decor with instant sofa fabric switching and perspective mapping.',
-        image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=800&q=80',
+        image: decorRoomBeige,
         themeColor: '#059669',
         badgeFa: 'تغییر رنگ مبل و فرش',
         badgeEn: 'Interactive Decor & Sofa Fabrics',
